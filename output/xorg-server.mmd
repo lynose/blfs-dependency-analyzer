@@ -1,0 +1,2690 @@
+graph TD
+    xorg_server["xorg-server 21.1.26"]
+    libxcvt["libxcvt 0.1.3"]
+    xorg_server ==>|"required"| libxcvt
+    pixman["pixman 0.46.4"]
+    xorg_server ==>|"required"| pixman
+    gtk3["gtk3 3.24.52"]
+    pixman -.->|"optional"| gtk3
+    at_spi2_core["at-spi2-core 2.62.2"]
+    gtk3 ==>|"required"| at_spi2_core
+    dbus["dbus 1.16.4"]
+    at_spi2_core ==>|"required"| dbus
+    xorg7_lib["xorg7-lib"]
+    dbus -->|"recommended"| xorg7_lib
+    fontconfig["fontconfig 2.18.4"]
+    xorg7_lib ==>|"required"| fontconfig
+    freetype2["freetype2 2.15.0"]
+    fontconfig ==>|"required"| freetype2
+    harfbuzz["harfbuzz 15.2.0"]
+    freetype2 -->|"recommended, runtime"| harfbuzz
+    harfbuzz -->|"recommended"| freetype2
+    glib2["glib2 2.90.1"]
+    harfbuzz -->|"recommended"| glib2
+    desktop_file_utils["desktop-file-utils 0.29"]
+    glib2 -->|"recommended, runtime"| desktop_file_utils
+    desktop_file_utils ==>|"required"| glib2
+    emacs["emacs 31.1"]
+    desktop_file_utils -.->|"optional"| emacs
+    giflib["giflib 6.1.3"]
+    emacs -->|"recommended"| giflib
+    xmlto["xmlto 0.0.29"]
+    giflib -.->|"optional"| xmlto
+    docbook_xsl["docbook-xsl 1.79.2"]
+    xmlto ==>|"required"| docbook_xsl
+    libxml2["libxml2 2.15.4"]
+    docbook_xsl -->|"recommended, runtime"| libxml2
+    icu["icu 79.1"]
+    libxml2 -->|"recommended"| icu
+    doxygen["doxygen 1.18.0"]
+    icu -.->|"optional"| doxygen
+    cmake["cmake 4.5.1"]
+    doxygen ==>|"required"| cmake
+    curl["curl 8.23.0"]
+    cmake -->|"recommended"| curl
+    libpsl["libpsl 0.23.3"]
+    curl -->|"recommended"| libpsl
+    libidn2["libidn2 2.3.8"]
+    libpsl -->|"recommended"| libidn2
+    libunistring["libunistring 1.5"]
+    libidn2 -->|"recommended"| libunistring
+    texlive["texlive 20260301"]
+    libunistring -.->|"optional"| texlive
+    clisp["clisp 2.49.95"]
+    texlive ==>|"required"| clisp
+    libsigsegv["libsigsegv 2.16"]
+    clisp -->|"recommended"| libsigsegv
+    libnsl["libnsl 2.0.1"]
+    clisp -.->|"optional"| libnsl
+    libtirpc["libtirpc 1.3.8"]
+    libnsl ==>|"required"| libtirpc
+    mitkrb["mitkrb 1.22"]
+    libtirpc -.->|"optional"| mitkrb
+    bind_utils["bind-utils"]
+    mitkrb -.->|"optional"| bind_utils
+    liburcu["liburcu 0.15.7"]
+    bind_utils ==>|"required"| liburcu
+    libuv["libuv 1.53.0"]
+    bind_utils ==>|"required"| libuv
+    json_c["json-c 0.19"]
+    bind_utils -->|"recommended"| json_c
+    json_c ==>|"required"| cmake
+    json_c -.->|"optional"| doxygen
+    graphviz["graphviz 16.1.2"]
+    json_c -.->|"optional"| graphviz
+    graphviz ==>|"required"| cmake
+    cairo["cairo 1.18.6"]
+    graphviz -->|"recommended"| cairo
+    libpng["libpng 1.6.59"]
+    cairo ==>|"required"| libpng
+    cairo ==>|"required"| pixman
+    cairo -->|"recommended"| fontconfig
+    cairo -->|"recommended"| glib2
+    cairo -->|"recommended"| xorg7_lib
+    gs["gs 10.08.0"]
+    cairo -.->|"optional"| gs
+    gtk_doc["gtk-doc 1.37.0"]
+    cairo -.->|"optional"| gtk_doc
+    libdrm["libdrm 2.4.134"]
+    cairo -.->|"optional"| libdrm
+    librsvg["librsvg 2.63.4"]
+    cairo -.->|"optional"| librsvg
+    cairo -.->|"optional"| libxml2
+    lzo["lzo 2.10"]
+    cairo -.->|"optional"| lzo
+    poppler["poppler 26.11.0"]
+    cairo -.->|"optional"| poppler
+    valgrind["valgrind 3.28.0"]
+    cairo -.->|"optional"| valgrind
+    graphviz -->|"recommended"| fontconfig
+    gegl["gegl 0.4.72"]
+    graphviz -->|"recommended"| gegl
+    babl["babl 0.1.128"]
+    gegl ==>|"required"| babl
+    json_glib["json-glib 1.10.8"]
+    gegl ==>|"required"| json_glib
+    gegl -->|"recommended"| graphviz
+    gegl -.->|"optional"| cairo
+    ffmpeg["ffmpeg 9.1"]
+    gegl -.->|"optional"| ffmpeg
+    gdk_pixbuf["gdk-pixbuf 2.44.8"]
+    gegl -.->|"optional"| gdk_pixbuf
+    gexiv2["gexiv2 0.16.2"]
+    gegl -.->|"optional"| gexiv2
+    gegl -.->|"optional"| gtk_doc
+    jasper["jasper 4.2.9"]
+    gegl -.->|"optional"| jasper
+    lcms2["lcms2 2.20"]
+    gegl -.->|"optional"| lcms2
+    libraw["libraw 0.22.3"]
+    gegl -.->|"optional"| libraw
+    gegl -.->|"optional"| librsvg
+    libspiro["libspiro 20220722"]
+    gegl -.->|"optional"| libspiro
+    libwebp["libwebp 1.6.0"]
+    gegl -.->|"optional"| libwebp
+    luajit["luajit 20260213"]
+    gegl -.->|"optional"| luajit
+    pango["pango 1.58.2"]
+    gegl -.->|"optional"| pango
+    gegl -.->|"optional"| poppler
+    ruby["ruby 4.0.10"]
+    gegl -.->|"optional"| ruby
+    sdl2["sdl2 2.32.74"]
+    gegl -.->|"optional"| sdl2
+    tiff["tiff 4.7.2"]
+    gegl -.->|"optional"| tiff
+    v4l_utils["v4l-utils 1.32.0"]
+    gegl -.->|"optional"| v4l_utils
+    vala["vala 0.56.19"]
+    gegl -.->|"optional"| vala
+    graphviz -->|"recommended"| libpng
+    graphviz -->|"recommended"| pango
+    pango ==>|"required"| fontconfig
+    pango ==>|"required"| freetype2
+    fribidi["fribidi 1.0.18"]
+    pango ==>|"required"| fribidi
+    pango ==>|"required"| glib2
+    pango ==>|"required"| harfbuzz
+    pango -->|"recommended"| cairo
+    pango -->|"recommended"| harfbuzz
+    pango -->|"recommended"| xorg7_lib
+    graphviz -->|"recommended"| xorg7_lib
+    aalib["aalib 1.4rc5"]
+    graphviz -.->|"optional"| aalib
+    gpm["gpm 1.20.7"]
+    aalib -.->|"optional"| gpm
+    slang["slang 2.3.3"]
+    aalib -.->|"optional"| slang
+    xorg7_font["xorg7-font"]
+    aalib -.->|"optional, runtime"| xorg7_font
+    aalib -.->|"optional"| xorg7_lib
+    cups["cups 2.4.20"]
+    graphviz -.->|"optional"| cups
+    cups_filters["cups-filters 2.0.1"]
+    cups ==>|"required, runtime"| cups_filters
+    gnutls["gnutls 3.8.14"]
+    cups ==>|"required"| gnutls
+    colord["colord 1.4.8"]
+    cups -->|"recommended"| colord
+    cups -->|"recommended"| dbus
+    libusb["libusb 1.0.30"]
+    cups -->|"recommended"| libusb
+    linux_pam["linux-pam 1.7.3"]
+    cups -->|"recommended"| linux_pam
+    xdg_utils["xdg-utils 1.2.1"]
+    cups -->|"recommended"| xdg_utils
+    avahi["avahi 0.9-rc5"]
+    cups -.->|"optional"| avahi
+    gutenprint["gutenprint 5.3.5"]
+    cups -.->|"optional, runtime"| gutenprint
+    libpaper["libpaper 2.3.0"]
+    cups -.->|"optional"| libpaper
+    php["php 8.6.0"]
+    cups -.->|"optional"| php
+    freeglut["freeglut 3.8.0"]
+    graphviz -.->|"optional"| freeglut
+    freeglut ==>|"required"| cmake
+    mesa["mesa 26.2.7"]
+    freeglut ==>|"required"| mesa
+    glu["glu 9.0.3"]
+    freeglut -->|"recommended"| glu
+    gcc["gcc 16.2.0"]
+    graphviz -.->|"optional"| gcc
+    gdb["gdb 18.1"]
+    gcc -.->|"optional"| gdb
+    gcc -.->|"optional"| graphviz
+    gcc -.->|"optional"| libpng
+    gcc -.->|"optional"| libxml2
+    gcc -.->|"optional"| valgrind
+    graphviz -.->|"optional"| gs
+    gs -->|"recommended"| cups
+    gs -->|"recommended"| fontconfig
+    gs -->|"recommended"| freetype2
+    gs -->|"recommended"| lcms2
+    libjpeg["libjpeg"]
+    gs -->|"recommended"| libjpeg
+    gs -->|"recommended"| libpng
+    openjpeg2["openjpeg2 2.5.4"]
+    gs -->|"recommended"| openjpeg2
+    gs -->|"recommended"| tiff
+    gs -.->|"optional"| cairo
+    gs -.->|"optional"| gtk3
+    libidn["libidn 1.44"]
+    gs -.->|"optional"| libidn
+    gs -.->|"optional"| libpaper
+    gs -.->|"optional"| libwebp
+    guile["guile 3.0.11"]
+    graphviz -.->|"optional"| guile
+    gc["gc 8.2.12"]
+    guile ==>|"required"| gc
+    guile ==>|"required"| libunistring
+    guile -.->|"optional"| emacs
+    guile -.->|"optional"| gdb
+    graphviz -.->|"optional"| libjpeg
+    graphviz -.->|"optional"| librsvg
+    librsvg ==>|"required"| cairo
+    cargo_c["cargo-c 0.10.28"]
+    librsvg ==>|"required"| cargo_c
+    librsvg ==>|"required"| pango
+    librsvg -->|"recommended"| gdk_pixbuf
+    librsvg -->|"recommended"| vala
+    dav1d["dav1d 1.5.5"]
+    librsvg -.->|"optional"| dav1d
+    graphviz -.->|"optional"| libwebp
+    libwebp -->|"recommended"| libjpeg
+    libwebp -->|"recommended"| libpng
+    libwebp -->|"recommended"| sdl2
+    libwebp -->|"recommended"| tiff
+    libwebp -.->|"optional"| freeglut
+    libwebp -.->|"optional"| giflib
+    lua["lua 5.5.1"]
+    graphviz -.->|"optional"| lua
+    openjdk["openjdk 25.0.5.1"]
+    graphviz -.->|"optional"| openjdk
+    alsa_lib["alsa-lib 1.2.16.1"]
+    openjdk ==>|"required"| alsa_lib
+    cpio["cpio 2.15"]
+    openjdk ==>|"required"| cpio
+    openjdk ==>|"required"| cups
+    java["java"]
+    openjdk ==>|"required"| java
+    libarchive["libarchive 3.8.11"]
+    openjdk ==>|"required"| libarchive
+    ojdk_conf["ojdk-conf"]
+    openjdk ==>|"required"| ojdk_conf
+    which["which 2.25"]
+    openjdk ==>|"required"| which
+    openjdk ==>|"required"| xorg7_lib
+    zip["zip 3.0"]
+    openjdk ==>|"required"| zip
+    openjdk -->|"recommended"| giflib
+    openjdk -->|"recommended"| harfbuzz
+    openjdk -->|"recommended"| lcms2
+    openjdk -->|"recommended"| libjpeg
+    openjdk -->|"recommended"| libpng
+    make_ca["make-ca 1.16.1"]
+    openjdk -->|"recommended"| make_ca
+    wget["wget 1.25.0"]
+    openjdk -->|"recommended"| wget
+    git["git 2.56.1"]
+    openjdk -.->|"optional"| git
+    openjdk -.->|"optional"| graphviz
+    mercurial["mercurial 7.2.4"]
+    openjdk -.->|"optional"| mercurial
+    graphviz -.->|"optional"| php
+    apache["apache 2.4.71"]
+    php -->|"recommended"| apache
+    php -->|"recommended"| libxml2
+    aspell["aspell 0.60.8.3"]
+    php -.->|"optional"| aspell
+    php -.->|"optional"| curl
+    cyrus_sasl["cyrus-sasl 2.1.28"]
+    php -.->|"optional"| cyrus_sasl
+    enchant["enchant 2.8.21"]
+    php -.->|"optional"| enchant
+    php -.->|"optional"| freetype2
+    libexif["libexif 0.6.26"]
+    php -.->|"optional"| libexif
+    php -.->|"optional"| libjpeg
+    php -.->|"optional"| libpng
+    php -.->|"optional"| libwebp
+    libxslt["libxslt 1.1.45"]
+    php -.->|"optional"| libxslt
+    lmdb["lmdb 1.0.3"]
+    php -.->|"optional"| lmdb
+    mariadb["mariadb 12.3.4"]
+    php -.->|"optional"| mariadb
+    openldap["openldap 2.7.2"]
+    php -.->|"optional"| openldap
+    postgresql["postgresql 19.0"]
+    php -.->|"optional"| postgresql
+    tidy_html5["tidy-html5 5.8.0"]
+    php -.->|"optional"| tidy_html5
+    php -.->|"optional"| tiff
+    unixodbc["unixodbc 2.3.14"]
+    php -.->|"optional"| unixodbc
+    graphviz -.->|"optional"| poppler
+    poppler ==>|"required"| cmake
+    poppler ==>|"required"| fontconfig
+    boost["boost 1.92.0"]
+    poppler -->|"recommended"| boost
+    poppler -->|"recommended"| cairo
+    gpgmepp["gpgmepp 2.2.0"]
+    poppler -->|"recommended"| gpgmepp
+    poppler -->|"recommended"| harfbuzz
+    poppler -->|"recommended"| lcms2
+    poppler -->|"recommended"| libjpeg
+    poppler -->|"recommended"| libpng
+    nss["nss 3.134"]
+    poppler -->|"recommended"| nss
+    okular["okular"]
+    poppler -->|"recommended"| okular
+    poppler -->|"recommended"| openjpeg2
+    qt6["qt6 6.12.0"]
+    poppler -->|"recommended"| qt6
+    poppler -->|"recommended"| tiff
+    poppler -.->|"optional"| curl
+    poppler -.->|"optional"| gdk_pixbuf
+    poppler -.->|"optional"| git
+    poppler -.->|"optional"| gtk_doc
+    poppler -.->|"optional"| gtk3
+    graphviz -.->|"optional"| qt6
+    qt6 ==>|"required"| xorg7_lib
+    qt6 -->|"recommended"| alsa_lib
+    qt6 -->|"recommended"| cups
+    qt6 -->|"recommended, sysv"| dbus
+    double_conversion["double-conversion 3.4.0"]
+    qt6 -->|"recommended"| double_conversion
+    qt6 -->|"recommended"| ffmpeg
+    qt6 -->|"recommended"| glib2
+    gst10_plugins_bad["gst10-plugins-bad 1.28.9"]
+    qt6 -->|"recommended"| gst10_plugins_bad
+    gst10_plugins_base["gst10-plugins-base 1.28.9"]
+    qt6 -->|"recommended"| gst10_plugins_base
+    gst10_plugins_good["gst10-plugins-good 1.28.9"]
+    qt6 -->|"recommended"| gst10_plugins_good
+    qt6 -->|"recommended"| harfbuzz
+    qt6 -->|"recommended"| icu
+    qt6 -->|"recommended"| jasper
+    qt6 -->|"recommended"| libjpeg
+    libmng["libmng 2.0.3"]
+    qt6 -->|"recommended"| libmng
+    qt6 -->|"recommended"| libpng
+    qt6 -->|"recommended"| libwebp
+    libxkbcommon["libxkbcommon 1.13.2"]
+    qt6 -->|"recommended"| libxkbcommon
+    qt6 -->|"recommended"| make_ca
+    qt6 -->|"recommended"| mesa
+    mtdev["mtdev 1.1.7"]
+    qt6 -->|"recommended"| mtdev
+    qt6 -->|"recommended"| tiff
+    wayland["wayland 1.26.0"]
+    qt6 -->|"recommended"| wayland
+    xcb_utilities["xcb-utilities"]
+    qt6 -->|"recommended"| xcb_utilities
+    bluez["bluez 5.88"]
+    qt6 -.->|"optional, runtime"| bluez
+    qt6 -.->|"optional"| gtk3
+    ibus["ibus 1.5.35"]
+    qt6 -.->|"optional"| ibus
+    libproxy["libproxy 0.5.12"]
+    qt6 -.->|"optional"| libproxy
+    llvm["llvm 23.1.0"]
+    qt6 -.->|"optional"| llvm
+    qt6 -.->|"optional"| mariadb
+    qt6 -.->|"optional"| mitkrb
+    pciutils["pciutils 3.15.0"]
+    qt6 -.->|"optional"| pciutils
+    qt6 -.->|"optional"| postgresql
+    protobuf["protobuf 36.2"]
+    qt6 -.->|"optional"| protobuf
+    pulseaudio["pulseaudio 17.0"]
+    qt6 -.->|"optional"| pulseaudio
+    qt6 -.->|"optional"| sdl2
+    qt6 -.->|"optional"| unixodbc
+    graphviz -.->|"optional"| ruby
+    libyaml["libyaml"]
+    ruby ==>|"required"| libyaml
+    ruby -.->|"optional"| doxygen
+    ruby -.->|"optional"| graphviz
+    rust["rust 1.100.0"]
+    ruby -.->|"optional"| rust
+    tk["tk 8.6.18"]
+    ruby -.->|"optional"| tk
+    ruby -.->|"optional"| valgrind
+    swig["swig 4.5.1"]
+    graphviz -.->|"optional"| swig
+    swig -.->|"optional"| boost
+    graphviz -.->|"optional"| tk
+    tk ==>|"required"| xorg7_lib
+    webkitgtk["webkitgtk 2.54.3"]
+    graphviz -.->|"optional"| webkitgtk
+    gst_plugins_base["gst-plugins-base"]
+    webkitgtk ==>|"required"| gst_plugins_base
+    gtk2["gtk2 2.24.33"]
+    webkitgtk ==>|"required"| gtk2
+    webkitgtk ==>|"required"| icu
+    libsoup["libsoup 2.74.3"]
+    webkitgtk ==>|"required"| libsoup
+    webkitgtk ==>|"required"| ruby
+    sqlite["sqlite 3.50.4"]
+    webkitgtk ==>|"required"| sqlite
+    webkitgtk ==>|"required"| which
+    webkitgtk -->|"recommended"| enchant
+    geoclue["geoclue"]
+    webkitgtk -->|"recommended"| geoclue
+    hicolor_icon_theme["hicolor-icon-theme 0.18"]
+    webkitgtk -->|"recommended"| hicolor_icon_theme
+    webkitgtk -.->|"optional"| curl
+    webkitgtk -.->|"optional"| gtk_doc
+    nghttp2["nghttp2 1.71.0"]
+    bind_utils -->|"recommended"| nghttp2
+    nghttp2 -->|"recommended"| libxml2
+    c_ares["c-ares 1.34.9"]
+    nghttp2 -.->|"optional"| c_ares
+    c_ares ==>|"required"| cmake
+    jansson["jansson 2.15.1"]
+    nghttp2 -.->|"optional"| jansson
+    libevent["libevent 2.1.13"]
+    nghttp2 -.->|"optional"| libevent
+    libevent -.->|"optional"| doxygen
+    libcap_pam["libcap-pam"]
+    bind_utils -.->|"optional"| libcap_pam
+    libcap_pam ==>|"required"| linux_pam
+    shadow["shadow 4.20.3"]
+    linux_pam ==>|"required, runtime"| shadow
+    shadow ==>|"required"| linux_pam
+    systemd["systemd 262.2"]
+    linux_pam ==>|"required, runtime, systemd"| systemd
+    systemd -->|"recommended"| linux_pam
+    polkit["polkit 128"]
+    systemd -->|"recommended, runtime"| polkit
+    btrfs_progs["btrfs-progs 7.3"]
+    systemd -.->|"optional"| btrfs_progs
+    cryptsetup["cryptsetup 2.8.9"]
+    systemd -.->|"optional"| cryptsetup
+    systemd -.->|"optional"| curl
+    systemd -.->|"optional"| docbook_xsl
+    systemd -.->|"optional"| git
+    systemd -.->|"optional"| libarchive
+    systemd -.->|"optional"| libidn2
+    libpwquality["libpwquality 1.4.5"]
+    systemd -.->|"optional"| libpwquality
+    libseccomp["libseccomp 2.6.2"]
+    systemd -.->|"optional"| libseccomp
+    systemd -.->|"optional"| libxkbcommon
+    systemd -.->|"optional"| libxslt
+    systemd -.->|"optional"| make_ca
+    p11_kit["p11-kit 0.26.6"]
+    systemd -.->|"optional"| p11_kit
+    qemu["qemu 11.1.3"]
+    systemd -.->|"optional"| qemu
+    qrencode["qrencode 4.1.1"]
+    systemd -.->|"optional"| qrencode
+    rsync["rsync 3.5.2"]
+    systemd -.->|"optional"| rsync
+    systemd -.->|"optional"| valgrind
+    zsh["zsh 5.9.2"]
+    systemd -.->|"optional"| zsh
+    linux_pam -->|"recommended, runtime"| libpwquality
+    cracklib["cracklib 2.10.4"]
+    libpwquality ==>|"required"| cracklib
+    libpwquality -.->|"optional"| linux_pam
+    python2["python2 2.7.18"]
+    libpwquality -.->|"optional"| python2
+    docbook_xsl_ns["docbook-xsl-ns"]
+    linux_pam -.->|"optional"| docbook_xsl_ns
+    docbook_xsl_ns -->|"recommended, runtime"| libxml2
+    apache_ant["apache-ant 1.10.18"]
+    docbook_xsl_ns -.->|"optional, runtime"| apache_ant
+    docbook_xsl_ns -.->|"optional"| apache_ant
+    docbook_xsl_ns -.->|"optional, runtime"| libxslt
+    docbook_xsl_ns -.->|"optional, runtime"| ruby
+    docbook_xsl_ns -.->|"optional, runtime"| zip
+    docbook5["docbook5"]
+    linux_pam -.->|"optional"| docbook5
+    docbook5 ==>|"required"| libxml2
+    fop["fop 2.12"]
+    linux_pam -.->|"optional"| fop
+    fop ==>|"required"| apache_ant
+    linux_pam -.->|"optional"| libnsl
+    linux_pam -.->|"optional"| libtirpc
+    linux_pam -.->|"optional"| libxslt
+    libxslt ==>|"required"| libxml2
+    libxslt -->|"recommended, runtime"| docbook_xsl
+    libgcrypt["libgcrypt 1.12.4"]
+    libxslt -.->|"optional"| libgcrypt
+    lynx["lynx 2.9.3"]
+    linux_pam -.->|"optional"| lynx
+    brotli["brotli 1.2.1"]
+    lynx -->|"recommended"| brotli
+    lynx -.->|"optional"| gnutls
+    lynx -.->|"optional"| libarchive
+    lynx -.->|"optional"| libidn2
+    sharutils["sharutils 4.15.2"]
+    lynx -.->|"optional"| sharutils
+    lynx -.->|"optional"| zip
+    rpcsvc_proto["rpcsvc-proto 1.4.4"]
+    linux_pam -.->|"optional"| rpcsvc_proto
+    bind_utils -.->|"optional"| libxml2
+    mitkrb -.->|"optional"| cracklib
+    keyutils["keyutils 1.6.3"]
+    mitkrb -.->|"optional"| keyutils
+    lsb_tools["lsb-tools 0.12"]
+    keyutils -.->|"optional"| lsb_tools
+    mitkrb -.->|"optional"| openldap
+    openldap -->|"recommended"| cyrus_sasl
+    cyrus_sasl -->|"recommended"| lmdb
+    cyrus_sasl -.->|"optional"| linux_pam
+    cyrus_sasl -.->|"optional"| mariadb
+    mariadb ==>|"required"| cmake
+    mariadb -->|"recommended"| libevent
+    mariadb -.->|"optional"| boost
+    boost -->|"recommended"| which
+    boost -.->|"optional"| icu
+    fmt["fmt 12.2.1"]
+    mariadb -.->|"optional"| fmt
+    fmt ==>|"required"| cmake
+    mariadb -.->|"optional"| git
+    git -->|"recommended"| curl
+    git -->|"recommended"| rust
+    git -.->|"optional"| apache
+    fcron["fcron 3.4.1"]
+    git -.->|"optional, runtime"| fcron
+    gnupg2["gnupg2 2.5.24"]
+    git -.->|"optional, runtime"| gnupg2
+    git -.->|"optional, systemd"| linux_pam
+    openssh["openssh 10.6p2"]
+    git -.->|"optional, runtime"| openssh
+    subversion["subversion 1.15.0"]
+    git -.->|"optional, runtime"| subversion
+    git -.->|"optional, runtime, systemd"| systemd
+    git -.->|"optional, runtime"| tk
+    git -.->|"optional"| valgrind
+    git -.->|"optional"| xmlto
+    mariadb -.->|"optional"| java
+    java ==>|"required, runtime"| alsa_lib
+    java ==>|"required, runtime"| cups
+    java ==>|"required, runtime"| giflib
+    java ==>|"required, runtime"| lcms2
+    java ==>|"required, runtime"| xorg7_lib
+    libaio["libaio 0.3.113"]
+    mariadb -.->|"optional"| libaio
+    mariadb -.->|"optional"| libxml2
+    mariadb -.->|"optional"| linux_pam
+    mariadb -.->|"optional"| lzo
+    mariadb -.->|"optional"| mitkrb
+    mariadb -.->|"optional"| ruby
+    mariadb -.->|"optional"| unixodbc
+    mariadb -.->|"optional"| valgrind
+    valgrind -.->|"optional"| gdb
+    valgrind -.->|"optional"| libaio
+    valgrind -.->|"optional"| llvm
+    valgrind -.->|"optional"| which
+    cyrus_sasl -.->|"optional"| mitkrb
+    cyrus_sasl -.->|"optional"| openldap
+    cyrus_sasl -.->|"optional"| postgresql
+    docbook_dsssl["docbook-dsssl 1.79"]
+    postgresql -.->|"optional"| docbook_dsssl
+    openjade["openjade 1.3.2"]
+    docbook_dsssl ==>|"required"| openjade
+    opensp["opensp 1.5.2"]
+    docbook_dsssl ==>|"required"| opensp
+    sgml_common["sgml-common 0.6.3"]
+    docbook_dsssl ==>|"required"| sgml_common
+    sgml_dtd["sgml-dtd"]
+    docbook_dsssl ==>|"required"| sgml_dtd
+    sgml_dtd_3["sgml-dtd-3"]
+    docbook_dsssl ==>|"required"| sgml_dtd_3
+    docbook_utils["docbook-utils 0.6.14"]
+    postgresql -.->|"optional"| docbook_utils
+    docbook_utils ==>|"required"| docbook_dsssl
+    docbook_utils ==>|"required"| openjade
+    docbook_utils ==>|"required"| sgml_dtd_3
+    docbook_utils -->|"recommended, runtime"| lynx
+    postgresql -.->|"optional"| fop
+    postgresql -.->|"optional"| icu
+    postgresql -.->|"optional"| libxml2
+    postgresql -.->|"optional"| libxslt
+    postgresql -.->|"optional"| linux_pam
+    postgresql -.->|"optional"| mitkrb
+    postgresql -.->|"optional"| openjade
+    openjade ==>|"required"| opensp
+    postgresql -.->|"optional"| openldap
+    postgresql -.->|"optional"| sgml_dtd
+    sgml_dtd ==>|"required"| sgml_common
+    openldap -.->|"optional"| gnutls
+    nettle["nettle 4.0"]
+    gnutls ==>|"required"| nettle
+    nettle -.->|"optional"| valgrind
+    libtasn1["libtasn1 4.21.0"]
+    gnutls -->|"recommended"| libtasn1
+    libtasn1 -.->|"optional"| gtk_doc
+    gtk_doc ==>|"required"| docbook_xsl
+    gtk_doc ==>|"required"| glib2
+    itstool["itstool 2.0.7"]
+    gtk_doc ==>|"required"| itstool
+    gtk_doc ==>|"required"| libxslt
+    gtk_doc -.->|"optional"| fop
+    gtk_doc -.->|"optional"| which
+    libtasn1 -.->|"optional"| valgrind
+    gnutls -->|"recommended"| libunistring
+    gnutls -->|"recommended"| make_ca
+    make_ca ==>|"required"| libtasn1
+    make_ca ==>|"required"| p11_kit
+    p11_kit -->|"recommended"| libtasn1
+    p11_kit -->|"recommended, runtime"| make_ca
+    p11_kit -.->|"optional"| gtk_doc
+    p11_kit -.->|"optional"| libxslt
+    p11_kit -.->|"optional, runtime"| nss
+    make_ca -.->|"optional, runtime"| nss
+    nspr["nspr 4.41"]
+    nss ==>|"required"| nspr
+    nss -->|"recommended, runtime"| p11_kit
+    gnutls -->|"recommended"| p11_kit
+    gnutls -.->|"optional"| brotli
+    brotli ==>|"required"| cmake
+    gnutls -.->|"optional"| doxygen
+    gnutls -.->|"optional"| gtk_doc
+    gnutls -.->|"optional"| libidn
+    libidn -.->|"optional"| emacs
+    libidn -.->|"optional"| gtk_doc
+    libidn -.->|"optional"| openjdk
+    libidn -.->|"optional"| valgrind
+    gnutls -.->|"optional"| libidn2
+    gnutls -.->|"optional"| libseccomp
+    libseccomp -.->|"optional"| valgrind
+    libseccomp -.->|"optional"| which
+    net_tools["net-tools 2.10"]
+    gnutls -.->|"optional"| net_tools
+    gnutls -.->|"optional"| texlive
+    tl_installer["tl-installer"]
+    gnutls -.->|"optional"| tl_installer
+    epdfview["epdfview gtk3-20200814"]
+    tl_installer -->|"recommended"| epdfview
+    epdfview ==>|"required"| gtk3
+    epdfview ==>|"required"| poppler
+    epdfview -->|"recommended"| cups
+    epdfview -->|"recommended"| desktop_file_utils
+    epdfview -->|"recommended"| hicolor_icon_theme
+    epdfview -.->|"optional"| doxygen
+    tl_installer -->|"recommended"| freeglut
+    tl_installer -->|"recommended"| gnupg2
+    libassuan["libassuan 3.0.2"]
+    gnupg2 ==>|"required"| libassuan
+    gnupg2 ==>|"required"| libgcrypt
+    libksba["libksba 1.9.1"]
+    gnupg2 ==>|"required"| libksba
+    npth["npth 1.8"]
+    gnupg2 ==>|"required"| npth
+    gnupg2 ==>|"required"| openldap
+    gnupg2 -->|"recommended"| gnutls
+    pinentry["pinentry 1.3.3"]
+    gnupg2 -->|"recommended"| pinentry
+    gnupg2 -.->|"optional"| curl
+    fuse3["fuse3 3.18.3"]
+    gnupg2 -.->|"optional"| fuse3
+    imagemagick["imagemagick 7.1.2"]
+    gnupg2 -.->|"optional"| imagemagick
+    gnupg2 -.->|"optional"| libusb
+    gnupg2 -.->|"optional"| texlive
+    gnupg2 -.->|"optional"| tl_installer
+    tl_installer -->|"recommended, runtime"| gs
+    libxcb["libxcb 1.17.0"]
+    tl_installer -->|"recommended, runtime"| libxcb
+    xcb_proto["xcb-proto 1.17.0"]
+    libxcb ==>|"required"| xcb_proto
+    libxcb -->|"recommended"| mesa
+    libxcb -.->|"optional"| doxygen
+    libxcb -.->|"optional"| libxslt
+    tl_installer -->|"recommended, runtime"| xorg7_lib
+    unbound["unbound 1.25.2"]
+    gnutls -.->|"optional, sysv"| unbound
+    unbound -.->|"optional"| doxygen
+    unbound -.->|"optional"| libevent
+    unbound -.->|"optional"| nettle
+    protobuf_c["protobuf-c 1.5.2"]
+    unbound -.->|"optional"| protobuf_c
+    protobuf_c ==>|"required"| protobuf
+    protobuf_c -.->|"optional"| doxygen
+    unbound -.->|"optional"| swig
+    gnutls -.->|"optional"| valgrind
+    openldap -.->|"optional"| mariadb
+    openldap -.->|"optional"| postgresql
+    openldap -.->|"optional"| unixodbc
+    mitkrb -.->|"optional"| valgrind
+    yasm["yasm 1.3.0"]
+    mitkrb -.->|"optional"| yasm
+    texlive ==>|"required"| tl_installer
+    texlive -->|"recommended"| gs
+    libunistring -.->|"optional"| tl_installer
+    libidn2 -.->|"optional"| git
+    libidn2 -.->|"optional"| gtk_doc
+    libpsl -->|"recommended"| libunistring
+    libpsl -.->|"optional"| gtk_doc
+    libpsl -.->|"optional"| icu
+    libpsl -.->|"optional"| libidn
+    libpsl -.->|"optional"| valgrind
+    curl -->|"recommended, runtime"| make_ca
+    curl -->|"recommended"| nghttp2
+    curl -.->|"optional"| apache
+    apr_util["apr-util 1.6.6"]
+    apache ==>|"required"| apr_util
+    apr["apr 1.7.6"]
+    apr_util ==>|"required"| apr
+    apr_util -.->|"optional"| mariadb
+    apr_util -.->|"optional"| openldap
+    apr_util -.->|"optional"| postgresql
+    apr_util -.->|"optional"| unixodbc
+    apache -.->|"optional"| apr_util
+    apache -.->|"optional"| brotli
+    apache -.->|"optional"| curl
+    apache -.->|"optional"| doxygen
+    apache -.->|"optional"| jansson
+    apache -.->|"optional"| libxml2
+    apache -.->|"optional"| lua
+    apache -.->|"optional"| lynx
+    apache -.->|"optional"| nghttp2
+    apache -.->|"optional"| openldap
+    apache -.->|"optional"| rsync
+    popt["popt 1.19"]
+    rsync -->|"recommended"| popt
+    popt -.->|"optional"| doxygen
+    rsync -.->|"optional"| doxygen
+    curl -.->|"optional"| brotli
+    curl -.->|"optional"| c_ares
+    curl -.->|"optional"| gnutls
+    curl -.->|"optional"| libidn2
+    libssh2["libssh2 1.11.1"]
+    curl -.->|"optional"| libssh2
+    libssh2 -.->|"optional"| cmake
+    libssh2 -.->|"optional"| libgcrypt
+    libgpg_error["libgpg-error 1.61"]
+    libgcrypt ==>|"required"| libgpg_error
+    libgcrypt -.->|"optional"| texlive
+    libgcrypt -.->|"optional"| tl_installer
+    libssh2 -.->|"optional"| openssh
+    openssh -.->|"optional"| gdb
+    gdb -.->|"optional"| doxygen
+    gdb -.->|"optional"| gcc
+    gdb -.->|"optional"| guile
+    gdb -.->|"optional"| rust
+    rust ==>|"required"| cmake
+    rust ==>|"required"| curl
+    rust -->|"recommended"| libssh2
+    rust -->|"recommended"| llvm
+    llvm ==>|"required"| cmake
+    llvm -.->|"optional"| doxygen
+    llvm -.->|"optional"| git
+    llvm -.->|"optional"| graphviz
+    libunwind["libunwind 1.8.3"]
+    llvm -.->|"optional"| libunwind
+    libunwind -.->|"optional"| texlive
+    llvm -.->|"optional"| libxml2
+    llvm -.->|"optional"| rsync
+    llvm -.->|"optional, systemd"| systemd
+    llvm -.->|"optional"| texlive
+    llvm -.->|"optional"| tl_installer
+    llvm -.->|"optional"| valgrind
+    llvm -.->|"optional"| zip
+    postlfs_config_profile["postlfs-config-profile"]
+    rust -->|"recommended"| postlfs_config_profile
+    rust -.->|"optional"| gcc
+    rust -.->|"optional"| gdb
+    gdb -.->|"optional"| valgrind
+    openssh -.->|"optional"| linux_pam
+    openssh -.->|"optional"| mitkrb
+    openssh -.->|"optional, runtime"| net_tools
+    openssh -.->|"optional"| shadow
+    sysstat["sysstat 12.8.1"]
+    openssh -.->|"optional, runtime"| sysstat
+    sysstat -->|"recommended, runtime"| fcron
+    fcron -.->|"optional"| docbook_utils
+    fcron -.->|"optional"| linux_pam
+    vim["vim 9.2.1351"]
+    fcron -.->|"optional"| vim
+    vim -->|"recommended"| gtk3
+    vim -.->|"optional"| curl
+    vim -.->|"optional"| gpm
+    gpm -.->|"optional"| texlive
+    libcanberra["libcanberra 0.30"]
+    vim -.->|"optional"| libcanberra
+    libvorbis["libvorbis 1.3.7"]
+    libcanberra ==>|"required"| libvorbis
+    libogg["libogg 1.3.6"]
+    libvorbis ==>|"required"| libogg
+    libvorbis -.->|"optional"| doxygen
+    libvorbis -.->|"optional"| texlive
+    libvorbis -.->|"optional"| tl_installer
+    libcanberra -->|"recommended"| alsa_lib
+    elogind["elogind 257.16"]
+    alsa_lib -->|"recommended, runtime, sysv"| elogind
+    elogind -->|"recommended, runtime"| dbus
+    elogind -->|"recommended"| docbook_xsl
+    elogind -->|"recommended"| libxslt
+    elogind -->|"recommended"| linux_pam
+    elogind -->|"recommended, runtime"| polkit
+    duktape["duktape 2.7.0"]
+    polkit ==>|"required"| duktape
+    polkit ==>|"required"| glib2
+    polkit ==>|"required, runtime"| systemd
+    polkit -->|"recommended, sysv"| elogind
+    polkit -->|"recommended"| libxslt
+    polkit -->|"recommended"| linux_pam
+    gnome_shell["gnome-shell 51.1"]
+    polkit -.->|"optional, runtime"| gnome_shell
+    accountsservice["accountsservice 26.27.3"]
+    gnome_shell ==>|"required"| accountsservice
+    accountsservice ==>|"required"| libxslt
+    accountsservice ==>|"required"| polkit
+    accountsservice -.->|"optional"| gtk_doc
+    accountsservice -.->|"optional"| xmlto
+    caribou["caribou 0.4.21"]
+    gnome_shell ==>|"required"| caribou
+    clutter["clutter 1.26.4"]
+    caribou ==>|"required"| clutter
+    clutter ==>|"required"| at_spi2_core
+    cogl["cogl 1.22.8"]
+    clutter ==>|"required"| cogl
+    clutter ==>|"required"| json_glib
+    clutter -->|"recommended"| gtk3
+    libgudev["libgudev 238"]
+    clutter -->|"recommended"| libgudev
+    clutter -->|"recommended"| libxkbcommon
+    clutter -->|"recommended"| wayland
+    clutter -.->|"optional"| gtk_doc
+    caribou ==>|"required"| gtk3
+    libgee["libgee 0.20.8"]
+    caribou ==>|"required"| libgee
+    libgee ==>|"required"| glib2
+    libgee -->|"recommended"| vala
+    libxklavier["libxklavier 5.4"]
+    caribou ==>|"required"| libxklavier
+    libxklavier ==>|"required"| glib2
+    iso_codes["iso-codes 4.20.1"]
+    libxklavier ==>|"required"| iso_codes
+    libxklavier ==>|"required"| libxml2
+    libxklavier ==>|"required"| xorg7_lib
+    libxklavier -.->|"optional"| gtk_doc
+    libxklavier -.->|"optional"| vala
+    caribou -->|"recommended"| vala
+    vala ==>|"required"| glib2
+    vala -->|"recommended"| graphviz
+    vala -.->|"optional"| dbus
+    vala -.->|"optional"| libxslt
+    dconf["dconf 51.0"]
+    caribou -.->|"optional, runtime"| dconf
+    dconf ==>|"required"| dbus
+    dconf ==>|"required"| glib2
+    dconf ==>|"required"| gtk3
+    libhandy1["libhandy1 1.8.3"]
+    dconf ==>|"required"| libhandy1
+    dconf ==>|"required"| libxml2
+    dconf -->|"recommended"| libxslt
+    dconf -->|"recommended"| vala
+    dconf -.->|"optional"| gtk_doc
+    caribou -.->|"optional"| gtk2
+    gtk2 ==>|"required"| at_spi2_core
+    gtk2 ==>|"required"| gdk_pixbuf
+    gtk2 ==>|"required"| pango
+    gtk2 -->|"recommended"| hicolor_icon_theme
+    gtk2 -.->|"optional"| cups
+    gtk2 -.->|"optional"| docbook_utils
+    gnome_themes_extra["gnome-themes-extra 3.28"]
+    gtk2 -.->|"optional, runtime"| gnome_themes_extra
+    gtk2 -.->|"optional"| gtk_doc
+    caribou -.->|"optional"| vala
+    gnome_shell ==>|"required"| dconf
+    evolution_data_server["evolution-data-server 3.62.1"]
+    gnome_shell ==>|"required"| evolution_data_server
+    db["db 5.3.28"]
+    evolution_data_server ==>|"required"| db
+    db -.->|"optional"| libnsl
+    db -.->|"optional"| sharutils
+    gnome_online_accounts["gnome-online-accounts 3.58.1"]
+    evolution_data_server ==>|"required"| gnome_online_accounts
+    gcr["gcr 3.41.2"]
+    gnome_online_accounts ==>|"required"| gcr
+    gnome_online_accounts ==>|"required"| json_glib
+    libgnome_keyring["libgnome-keyring"]
+    gnome_online_accounts ==>|"required"| libgnome_keyring
+    libnotify["libnotify 0.8.9"]
+    gnome_online_accounts ==>|"required"| libnotify
+    librest["librest 0.10.2"]
+    gnome_online_accounts ==>|"required"| librest
+    libsecret["libsecret 0.21.8.2"]
+    gnome_online_accounts ==>|"required"| libsecret
+    gnome_online_accounts ==>|"required"| webkitgtk
+    gnome_online_accounts -.->|"optional"| gtk_doc
+    gnome_online_accounts -.->|"optional"| mitkrb
+    gperf["gperf"]
+    evolution_data_server ==>|"required"| gperf
+    libgdata["libgdata 0.18.1"]
+    evolution_data_server ==>|"required"| libgdata
+    libgdata ==>|"required"| gnome_online_accounts
+    liboauth["liboauth 1.0.3"]
+    libgdata ==>|"required"| liboauth
+    libgdata ==>|"required"| libsoup
+    libgdata -->|"recommended"| gtk3
+    libgdata -.->|"optional"| gtk_doc
+    libical["libical 4.0.8"]
+    evolution_data_server ==>|"required"| libical
+    libical ==>|"required"| cmake
+    libical -->|"recommended"| libxml2
+    libical -->|"recommended"| vala
+    libical -.->|"optional"| doxygen
+    libical -.->|"optional"| graphviz
+    libical -.->|"optional"| gtk_doc
+    libical -.->|"optional"| icu
+    evolution_data_server ==>|"required"| nss
+    libgweather["libgweather 4.6.0"]
+    evolution_data_server -->|"recommended"| libgweather
+    libgweather ==>|"required"| gtk3
+    libgweather ==>|"required"| libsoup
+    libgweather -.->|"optional"| gtk_doc
+    evolution_data_server -->|"recommended"| vala
+    evolution_data_server -.->|"optional"| gtk_doc
+    evolution_data_server -.->|"optional"| mitkrb
+    evolution_data_server -.->|"optional"| openldap
+    gnome_shell ==>|"required"| gcr
+    gcr ==>|"required"| glib2
+    gcr ==>|"required"| libgcrypt
+    gcr ==>|"required"| p11_kit
+    gcr -->|"recommended"| gnupg2
+    gcr -->|"recommended"| gtk3
+    gcr -->|"recommended"| libsecret
+    libsecret ==>|"required"| glib2
+    gnome_keyring["gnome-keyring 51.1"]
+    libsecret ==>|"required, runtime"| gnome_keyring
+    libsecret -->|"recommended"| gnutls
+    libsecret -->|"recommended"| libgcrypt
+    libsecret -->|"recommended"| vala
+    libsecret -.->|"optional"| docbook_xsl
+    gjs["gjs 1.90.1"]
+    libsecret -.->|"optional"| gjs
+    libsecret -.->|"optional"| libxslt
+    libsecret -.->|"optional"| valgrind
+    gcr -->|"recommended"| libxslt
+    gcr -->|"recommended"| vala
+    gcr -.->|"optional"| valgrind
+    gnome_shell ==>|"required"| gjs
+    gjs ==>|"required"| cairo
+    gjs ==>|"required"| dbus
+    spidermonkey["spidermonkey 140.17.0"]
+    gjs ==>|"required"| spidermonkey
+    cbindgen["cbindgen 0.29.4"]
+    spidermonkey ==>|"required"| cbindgen
+    spidermonkey ==>|"required"| icu
+    spidermonkey ==>|"required"| which
+    spidermonkey -->|"recommended"| llvm
+    gjs -->|"recommended"| gtk3
+    gtk4["gtk4 4.24.2"]
+    gjs -->|"recommended"| gtk4
+    gtk4 ==>|"required"| gdk_pixbuf
+    graphene["graphene 1.10.8"]
+    gtk4 ==>|"required"| graphene
+    gtk4 ==>|"required"| iso_codes
+    libepoxy["libepoxy 1.5.10"]
+    gtk4 ==>|"required"| libepoxy
+    gtk4 ==>|"required"| librsvg
+    gtk4 ==>|"required"| libxkbcommon
+    gtk4 ==>|"required"| pango
+    wayland_protocols["wayland-protocols 1.49"]
+    gtk4 ==>|"required"| wayland_protocols
+    adwaita_icon_theme["adwaita-icon-theme 51.0"]
+    gtk4 -->|"recommended, runtime"| adwaita_icon_theme
+    glslc["glslc"]
+    gtk4 -->|"recommended"| glslc
+    gtk4 -->|"recommended"| gst10_plugins_bad
+    gtk4 -->|"recommended, runtime"| gst10_plugins_good
+    gtk4 -->|"recommended"| hicolor_icon_theme
+    libvpx["libvpx 1.17.0"]
+    gtk4 -->|"recommended"| libvpx
+    vulkan_loader["vulkan-loader 1.4.363.0"]
+    gtk4 -->|"recommended"| vulkan_loader
+    xdg_desktop_portal["xdg-desktop-portal 1.22.1"]
+    gtk4 -->|"recommended, runtime"| xdg_desktop_portal
+    xdg_desktop_portal_gnome["xdg-desktop-portal-gnome 51.0"]
+    gtk4 -->|"recommended"| xdg_desktop_portal_gnome
+    gtk4 -.->|"optional"| avahi
+    gtk4 -.->|"optional"| colord
+    gtk4 -.->|"optional"| cups
+    evince["evince 48.5"]
+    gtk4 -.->|"optional, runtime"| evince
+    highlight["highlight 4.22"]
+    gtk4 -.->|"optional, runtime"| highlight
+    libcloudproviders["libcloudproviders 0.3.6"]
+    gtk4 -.->|"optional"| libcloudproviders
+    sassc["sassc 3.6.2"]
+    gtk4 -.->|"optional"| sassc
+    tinysparql["tinysparql 3.12.0"]
+    gtk4 -.->|"optional"| tinysparql
+    gjs -->|"recommended"| valgrind
+    gnome_icon_theme["gnome-icon-theme 3.12.0"]
+    gnome_shell ==>|"required"| gnome_icon_theme
+    gnome_icon_theme ==>|"required"| gtk3
+    gnome_icon_theme ==>|"required"| hicolor_icon_theme
+    icon_naming_utils["icon-naming-utils 0.8.90"]
+    gnome_icon_theme ==>|"required"| icon_naming_utils
+    intltool["intltool 0.51.0"]
+    gnome_icon_theme ==>|"required"| intltool
+    gnome_icon_theme_symbolic["gnome-icon-theme-symbolic 3.12.0"]
+    gnome_shell ==>|"required"| gnome_icon_theme_symbolic
+    gnome_icon_theme_symbolic ==>|"required"| gnome_icon_theme
+    gnome_icon_theme_symbolic -.->|"optional"| git
+    inkscape["inkscape 1.4.4"]
+    gnome_icon_theme_symbolic -.->|"optional"| inkscape
+    inkscape ==>|"required"| boost
+    inkscape ==>|"required"| double_conversion
+    inkscape ==>|"required"| gc
+    gsl["gsl 2.8"]
+    inkscape ==>|"required"| gsl
+    gtkmm3["gtkmm3 3.24.11"]
+    inkscape ==>|"required"| gtkmm3
+    inkscape ==>|"required"| libxslt
+    inkscape ==>|"required"| poppler
+    inkscape ==>|"required"| popt
+    inkscape -->|"recommended, runtime"| imagemagick
+    inkscape -->|"recommended"| lcms2
+    inkscape -->|"recommended"| libcanberra
+    potrace["potrace 1.16"]
+    inkscape -->|"recommended"| potrace
+    inkscape -.->|"optional"| aspell
+    inkscape -.->|"optional"| dbus
+    inkscape -.->|"optional"| doxygen
+    gspell["gspell 1.14.6"]
+    inkscape -.->|"optional"| gspell
+    gnome_menus["gnome-menus 3.38.1"]
+    gnome_shell ==>|"required"| gnome_menus
+    gnome_menus ==>|"required"| glib2
+    gnome_menus ==>|"required"| intltool
+    gnome_settings_daemon["gnome-settings-daemon 51.1"]
+    gnome_shell ==>|"required"| gnome_settings_daemon
+    gnome_settings_daemon ==>|"required"| colord
+    colord ==>|"required"| dbus
+    colord ==>|"required"| glib2
+    colord ==>|"required"| lcms2
+    colord ==>|"required"| sqlite
+    colord ==>|"required"| valgrind
+    colord -->|"recommended"| libgudev
+    libgusb["libgusb 0.4.9"]
+    colord -->|"recommended"| libgusb
+    colord -->|"recommended"| polkit
+    colord -->|"recommended, systemd"| systemd
+    colord -->|"recommended"| vala
+    colord_gtk["colord-gtk 0.3.1"]
+    colord -.->|"optional"| colord_gtk
+    colord -.->|"optional"| docbook_utils
+    gnome_desktop["gnome-desktop 51.0"]
+    colord -.->|"optional"| gnome_desktop
+    colord -.->|"optional"| gtk_doc
+    colord -.->|"optional"| libxslt
+    sane["sane 1.4.0"]
+    colord -.->|"optional"| sane
+    gnome_settings_daemon ==>|"required"| gnome_desktop
+    gsettings_desktop_schemas["gsettings-desktop-schemas 51.0"]
+    gnome_desktop ==>|"required"| gsettings_desktop_schemas
+    gnome_desktop ==>|"required"| iso_codes
+    gnome_desktop ==>|"required"| libseccomp
+    xkeyboard_config["xkeyboard-config 2.49"]
+    gnome_desktop ==>|"required"| xkeyboard_config
+    bubblewrap["bubblewrap 0.13.1"]
+    gnome_desktop -->|"recommended"| bubblewrap
+    gnome_desktop -->|"recommended"| gtk3
+    gnome_desktop -->|"recommended"| gtk4
+    gnome_desktop -.->|"optional"| gtk_doc
+    gnome_desktop -.->|"optional"| itstool
+    gnome_desktop -.->|"optional"| libxkbcommon
+    gnome_settings_daemon ==>|"required"| libcanberra
+    libgnomekbd["libgnomekbd"]
+    gnome_settings_daemon ==>|"required"| libgnomekbd
+    libgnomekbd ==>|"required"| gtk3
+    libgnomekbd ==>|"required"| intltool
+    libgnomekbd ==>|"required"| libxklavier
+    gnome_settings_daemon ==>|"required"| libnotify
+    libnotify ==>|"required"| gdk_pixbuf
+    lxqt_notificationd["lxqt-notificationd 2.5.0"]
+    libnotify ==>|"required"| lxqt_notificationd
+    notification_daemon["notification-daemon 3.20.0"]
+    libnotify ==>|"required, runtime"| notification_daemon
+    xfce4_notifyd["xfce4-notifyd 0.9.7"]
+    libnotify ==>|"required"| xfce4_notifyd
+    libnotify -->|"recommended"| gtk4
+    libnotify -.->|"optional"| xmlto
+    libwacom["libwacom 2.20.0"]
+    gnome_settings_daemon ==>|"required"| libwacom
+    udev["udev"]
+    libwacom ==>|"required"| udev
+    udev_extras["udev-extras"]
+    libwacom ==>|"required"| udev_extras
+    gnome_settings_daemon ==>|"required"| pulseaudio
+    libsndfile["libsndfile 1.2.2"]
+    pulseaudio ==>|"required"| libsndfile
+    pulseaudio -->|"recommended"| alsa_lib
+    pulseaudio -->|"recommended"| dbus
+    pulseaudio -->|"recommended, sysv"| elogind
+    pulseaudio -->|"recommended"| glib2
+    speex["speex 1.2.1"]
+    pulseaudio -->|"recommended"| speex
+    pulseaudio -->|"recommended"| xorg7_lib
+    pulseaudio -.->|"optional"| avahi
+    pulseaudio -.->|"optional"| bluez
+    pulseaudio -.->|"optional"| doxygen
+    fftw["fftw 3.3.11"]
+    pulseaudio -.->|"optional"| fftw
+    pulseaudio -.->|"optional"| gst10_plugins_base
+    pulseaudio -.->|"optional"| gtk3
+    libsamplerate["libsamplerate 0.2.2"]
+    pulseaudio -.->|"optional"| libsamplerate
+    sbc["sbc 2.2"]
+    pulseaudio -.->|"optional"| sbc
+    pulseaudio -.->|"optional"| valgrind
+    upower["upower 1.91.5"]
+    gnome_settings_daemon ==>|"required"| upower
+    upower ==>|"required"| libgudev
+    upower ==>|"required"| libusb
+    upower -->|"recommended"| polkit
+    upower -.->|"optional"| docbook_xsl
+    upower -.->|"optional"| gtk_doc
+    upower -.->|"optional"| libxslt
+    umockdev["umockdev 0.20.0"]
+    upower -.->|"optional"| umockdev
+    gnome_settings_daemon -->|"recommended"| cups
+    gnome_settings_daemon -->|"recommended"| ibus
+    ibus ==>|"required"| dconf
+    ibus ==>|"required"| iso_codes
+    ibus -->|"recommended"| gtk2
+    ibus -->|"recommended"| gtk3
+    ibus -->|"recommended"| vala
+    ibus -.->|"optional"| gtk_doc
+    gnome_settings_daemon -->|"recommended"| nss
+    gnome_shell ==>|"required"| gst10_plugins_base
+    gstreamer10["gstreamer10 1.28.9"]
+    gst10_plugins_base ==>|"required"| gstreamer10
+    gstreamer10 ==>|"required"| glib2
+    gstreamer10 -.->|"optional"| gsl
+    gstreamer10 -.->|"optional"| gtk3
+    gstreamer10 -.->|"optional"| libnsl
+    gstreamer10 -.->|"optional"| libunwind
+    gstreamer10 -.->|"optional"| rust
+    gstreamer10 -.->|"optional"| valgrind
+    gst10_plugins_base -->|"recommended"| alsa_lib
+    cdparanoia["cdparanoia"]
+    gst10_plugins_base -->|"recommended"| cdparanoia
+    gst10_plugins_base -->|"recommended"| iso_codes
+    gst10_plugins_base -->|"recommended"| libgudev
+    libgudev ==>|"required"| glib2
+    libgudev -.->|"optional"| gtk_doc
+    libgudev -.->|"optional"| umockdev
+    gst10_plugins_base -->|"recommended"| libjpeg
+    gst10_plugins_base -->|"recommended"| libogg
+    gst10_plugins_base -->|"recommended"| libpng
+    gst10_plugins_base -->|"recommended"| libvorbis
+    gst10_plugins_base -->|"recommended"| mesa
+    mesa ==>|"required"| libdrm
+    mesa ==>|"required"| xorg7_lib
+    mesa -->|"recommended"| cbindgen
+    glslang["glslang 16.6.0"]
+    mesa -->|"recommended"| glslang
+    mesa -->|"recommended"| gtk3
+    libva["libva 2.24.1"]
+    mesa -->|"recommended"| libva
+    mesa -->|"recommended"| llvm
+    mesa -->|"recommended"| make_ca
+    plasma_build["plasma-build"]
+    mesa -->|"recommended"| plasma_build
+    rust_bindgen["rust-bindgen 0.73.2"]
+    mesa -->|"recommended"| rust_bindgen
+    spirv_llvm_translator["spirv-llvm-translator 23.1.2"]
+    mesa -->|"recommended"| spirv_llvm_translator
+    mesa -->|"recommended"| vulkan_loader
+    mesa -->|"recommended"| wayland_protocols
+    libdisplay_info["libdisplay-info 0.4.0"]
+    mesa -.->|"optional"| libdisplay_info
+    mesa -.->|"optional"| libunwind
+    lm_sensors["lm_sensors"]
+    mesa -.->|"optional"| lm_sensors
+    mesa -.->|"optional"| valgrind
+    gst10_plugins_base -->|"recommended"| pango
+    gst10_plugins_base -->|"recommended"| wayland_protocols
+    wayland_protocols ==>|"required"| wayland
+    gst10_plugins_base -->|"recommended"| xorg7_lib
+    gst10_plugins_base -.->|"optional"| graphene
+    gst10_plugins_base -.->|"optional"| gtk3
+    opus["opus 1.6.1"]
+    gst10_plugins_base -.->|"optional"| opus
+    opus -.->|"optional"| doxygen
+    opus -.->|"optional"| texlive
+    opus -.->|"optional"| tl_installer
+    gst10_plugins_base -.->|"optional"| sdl2
+    sdl2 ==>|"required"| cmake
+    sdl3["sdl3 3.4.20"]
+    sdl2 ==>|"required"| sdl3
+    gst10_plugins_base -.->|"optional"| valgrind
+    gnome_shell ==>|"required"| json_glib
+    json_glib ==>|"required"| glib2
+    libcroco["libcroco"]
+    gnome_shell ==>|"required"| libcroco
+    libcroco ==>|"required"| glib2
+    libcroco ==>|"required"| libxml2
+    libcroco -.->|"optional"| gtk_doc
+    gnome_shell ==>|"required"| libgnome_keyring
+    libgnome_keyring ==>|"required"| dbus
+    libgnome_keyring ==>|"required"| glib2
+    libgnome_keyring ==>|"required"| intltool
+    libgnome_keyring ==>|"required"| libgcrypt
+    libgnome_keyring -->|"recommended"| vala
+    libgnome_keyring -.->|"optional"| gtk_doc
+    mutter["mutter 51.1"]
+    gnome_shell ==>|"required"| mutter
+    mutter ==>|"required"| clutter
+    mutter ==>|"required"| gsettings_desktop_schemas
+    mutter ==>|"required"| gtk3
+    zenity["zenity 3.42.1"]
+    mutter ==>|"required"| zenity
+    zenity ==>|"required"| gtk3
+    zenity ==>|"required"| itstool
+    zenity -->|"recommended"| libnotify
+    zenity -->|"recommended"| libxslt
+    zenity -.->|"optional"| webkitgtk
+    mutter -->|"recommended"| libcanberra
+    startup_notification["startup-notification 0.12"]
+    mutter -->|"recommended"| startup_notification
+    xcb_util["xcb-util 0.4.1"]
+    startup_notification ==>|"required"| xcb_util
+    startup_notification ==>|"required"| xorg7_lib
+    telepathy_logger["telepathy-logger 0.8.2"]
+    gnome_shell ==>|"required"| telepathy_logger
+    telepathy_logger ==>|"required"| intltool
+    telepathy_logger ==>|"required"| sqlite
+    sqlite -.->|"optional"| libarchive
+    telepathy_glib["telepathy-glib 0.24.2"]
+    telepathy_logger ==>|"required"| telepathy_glib
+    dbus_glib["dbus-glib 0.116"]
+    telepathy_glib ==>|"required"| dbus_glib
+    telepathy_glib ==>|"required"| libxslt
+    telepathy_glib -->|"recommended"| vala
+    telepathy_glib -.->|"optional"| gtk_doc
+    telepathy_logger -.->|"optional"| gtk_doc
+    telepathy_mission_control["telepathy-mission-control 5.16.6"]
+    gnome_shell ==>|"required"| telepathy_mission_control
+    telepathy_mission_control ==>|"required"| telepathy_glib
+    telepathy_mission_control -->|"recommended"| libgnome_keyring
+    telepathy_mission_control -->|"recommended"| upower
+    telepathy_mission_control -.->|"optional"| gtk_doc
+    gnome_bluetooth["gnome-bluetooth 47.2"]
+    gnome_shell -->|"recommended"| gnome_bluetooth
+    gnome_bluetooth ==>|"required"| libnotify
+    yelp_xsl["yelp-xsl 49.0"]
+    gnome_bluetooth ==>|"required"| yelp_xsl
+    yelp_xsl ==>|"required"| itstool
+    yelp_xsl ==>|"required"| libxslt
+    nautilus_sendto["nautilus-sendto"]
+    gnome_bluetooth -->|"recommended"| nautilus_sendto
+    nautilus["nautilus 51.2"]
+    nautilus_sendto ==>|"required"| nautilus
+    nautilus_sendto -->|"recommended"| evolution_data_server
+    nautilus_sendto -.->|"optional"| gtk_doc
+    gnome_bluetooth -.->|"optional"| bluez
+    bluez ==>|"required"| dbus
+    bluez ==>|"required"| glib2
+    bluez ==>|"required"| libical
+    consolekit["consolekit"]
+    gnome_bluetooth -.->|"optional"| consolekit
+    consolekit ==>|"required"| dbus_glib
+    consolekit ==>|"required"| xorg7_lib
+    consolekit -->|"recommended"| linux_pam
+    pm_utils["pm-utils 1.4.1"]
+    consolekit -->|"recommended"| pm_utils
+    consolekit -->|"recommended"| polkit
+    consolekit -.->|"optional"| xmlto
+    gnome_bluetooth -.->|"optional"| geoclue
+    geoclue ==>|"required"| dbus_glib
+    geoclue ==>|"required"| libxslt
+    geoclue -->|"recommended"| libsoup
+    geoclue -.->|"optional"| gtk2
+    gnome_bluetooth -.->|"optional"| gtk_doc
+    obexd["obexd"]
+    gnome_bluetooth -.->|"optional"| obexd
+    obexd ==>|"required"| bluez
+    obexd ==>|"required"| libical
+    gnome_shell -.->|"optional"| gtk_doc
+    polkit -.->|"optional"| gtk_doc
+    lxqt_policykit["lxqt-policykit"]
+    polkit -.->|"optional, runtime"| lxqt_policykit
+    liblxqt["liblxqt 2.5.1"]
+    lxqt_policykit ==>|"required"| liblxqt
+    libqtxdg["libqtxdg 4.5.0"]
+    liblxqt ==>|"required"| libqtxdg
+    libqtxdg ==>|"required"| cmake
+    qt5["qt5"]
+    libqtxdg ==>|"required"| qt5
+    libqtxdg -.->|"optional, runtime"| gtk2
+    libqtxdg -.->|"optional, runtime"| gtk3
+    lxqt_kwindowsystem["lxqt-kwindowsystem"]
+    liblxqt ==>|"required"| lxqt_kwindowsystem
+    extra_cmake_modules["extra-cmake-modules"]
+    lxqt_kwindowsystem ==>|"required"| extra_cmake_modules
+    lxqt_kwindowsystem ==>|"required"| qt5
+    lxqt_kwindowsystem ==>|"required"| xorg7_lib
+    liblxqt -.->|"optional"| git
+    lxqt_l10n["lxqt-l10n"]
+    liblxqt -.->|"optional"| lxqt_l10n
+    lxqt_l10n ==>|"required"| liblxqt
+    polkit_qt["polkit-qt 0.201.1"]
+    lxqt_policykit ==>|"required"| polkit_qt
+    polkit_qt ==>|"required"| cmake
+    polkit_qt ==>|"required"| polkit
+    polkit_qt ==>|"required"| qt6
+    lxqt_policykit -.->|"optional"| git
+    lxqt_policykit -.->|"optional"| lxqt_l10n
+    polkit -.->|"optional, runtime"| plasma_build
+    plasma_build ==>|"required"| boost
+    corrosion["corrosion 0.6.1"]
+    plasma_build ==>|"required"| corrosion
+    corrosion ==>|"required"| rust
+    plasma_build ==>|"required"| ffmpeg
+    ffmpeg -->|"recommended"| alsa_lib
+    ffmpeg -->|"recommended"| dav1d
+    nasm["nasm 3.02"]
+    dav1d -->|"recommended"| nasm
+    fdk_aac["fdk-aac 3.0.0"]
+    ffmpeg -->|"recommended"| fdk_aac
+    ffmpeg -->|"recommended"| freetype2
+    lame["lame 3.100"]
+    ffmpeg -->|"recommended"| lame
+    lame -.->|"optional"| libsndfile
+    lame -.->|"optional"| nasm
+    libaom["libaom 3.15.3"]
+    ffmpeg -->|"recommended"| libaom
+    libaom -->|"recommended"| nasm
+    libaom -->|"recommended"| yasm
+    libaom -.->|"optional"| doxygen
+    libass["libass 0.17.5"]
+    ffmpeg -->|"recommended"| libass
+    libass ==>|"required"| freetype2
+    libass ==>|"required"| fribidi
+    libass -->|"recommended"| fontconfig
+    libass -->|"recommended"| nasm
+    libass -.->|"optional"| harfbuzz
+    ffmpeg -->|"recommended"| libva
+    libva ==>|"required"| libdrm
+    libva -->|"recommended"| mesa
+    libva -.->|"optional"| doxygen
+    libva -.->|"optional"| wayland
+    ffmpeg -->|"recommended"| libvorbis
+    ffmpeg -->|"recommended"| libvpx
+    libvpx -->|"recommended"| nasm
+    libvpx -->|"recommended"| which
+    libvpx -->|"recommended"| yasm
+    libvpx -.->|"optional"| curl
+    libvpx -.->|"optional"| doxygen
+    ffmpeg -->|"recommended"| nasm
+    nasm -.->|"optional"| xmlto
+    ffmpeg -->|"recommended"| opus
+    ffmpeg -->|"recommended"| sdl2
+    svt_av1["svt-av1 4.3.0"]
+    ffmpeg -->|"recommended"| svt_av1
+    svt_av1 ==>|"required"| cmake
+    svt_av1 -->|"recommended"| nasm
+    svt_av1 -.->|"optional"| valgrind
+    x264["x264 20250815"]
+    ffmpeg -->|"recommended"| x264
+    x264 -->|"recommended"| nasm
+    x265["x265 4.3"]
+    ffmpeg -->|"recommended"| x265
+    x265 ==>|"required"| cmake
+    x265 -->|"recommended"| nasm
+    ffmpeg -.->|"optional"| doxygen
+    ffmpeg -.->|"optional"| fontconfig
+    frei0r["frei0r 3.7.1"]
+    ffmpeg -.->|"optional"| frei0r
+    gavl["gavl 1.4.0"]
+    frei0r -->|"recommended"| gavl
+    opencv["opencv 4.13.0"]
+    frei0r -->|"recommended"| opencv
+    frei0r -.->|"optional"| doxygen
+    ffmpeg -.->|"optional"| fribidi
+    ffmpeg -.->|"optional"| gnutls
+    libcdio["libcdio 2.1.0"]
+    ffmpeg -.->|"optional"| libcdio
+    libcddb["libcddb 1.3.2"]
+    libcdio -.->|"optional"| libcddb
+    ffmpeg -.->|"optional"| libdrm
+    libdrm -->|"recommended"| xorg7_lib
+    libdrm -.->|"optional"| cairo
+    libdrm -.->|"optional"| cmake
+    libdrm -.->|"optional"| docbook_xsl
+    libatomic_ops["libatomic_ops 7.10.0"]
+    libdrm -.->|"optional"| libatomic_ops
+    libdrm -.->|"optional"| libxslt
+    libdrm -.->|"optional"| valgrind
+    libjxl["libjxl 0.13.0"]
+    ffmpeg -.->|"optional"| libjxl
+    libjxl ==>|"required"| brotli
+    libjxl ==>|"required"| cmake
+    libjxl ==>|"required"| giflib
+    highway["highway 1.4.0"]
+    libjxl ==>|"required"| highway
+    libjxl ==>|"required"| lcms2
+    libjxl ==>|"required"| libjpeg
+    libjxl ==>|"required"| libpng
+    libjxl -.->|"optional"| doxygen
+    libjxl -.->|"optional"| gdk_pixbuf
+    libjxl -.->|"optional"| graphviz
+    libjxl -.->|"optional"| java
+    libavif["libavif 1.4.2"]
+    libjxl -.->|"optional"| libavif
+    libjxl -.->|"optional"| libwebp
+    libplacebo["libplacebo 7.387.0"]
+    ffmpeg -.->|"optional"| libplacebo
+    glad["glad 2.0.8"]
+    libplacebo ==>|"required"| glad
+    libplacebo -->|"recommended"| glslang
+    libplacebo -->|"recommended"| vulkan_loader
+    libplacebo -.->|"optional"| lcms2
+    libplacebo -.->|"optional"| libunwind
+    ffmpeg -.->|"optional"| libwebp
+    ffmpeg -.->|"optional"| openjpeg2
+    openjpeg2 ==>|"required"| cmake
+    openjpeg2 -.->|"optional"| doxygen
+    openjpeg2 -.->|"optional"| git
+    openjpeg2 -.->|"optional"| lcms2
+    openjpeg2 -.->|"optional"| libpng
+    openjpeg2 -.->|"optional"| tiff
+    ffmpeg -.->|"optional"| pulseaudio
+    samba["samba 4.25.1"]
+    ffmpeg -.->|"optional"| samba
+    samba ==>|"required"| gnutls
+    samba ==>|"required"| libtirpc
+    samba ==>|"required"| rpcsvc_proto
+    samba -->|"recommended, sysv"| dbus
+    samba -->|"recommended"| fuse3
+    gpgme["gpgme 2.3.1"]
+    samba -->|"recommended"| gpgme
+    samba -->|"recommended"| icu
+    samba -->|"recommended"| jansson
+    samba -->|"recommended"| libtasn1
+    samba -->|"recommended"| libxslt
+    samba -->|"recommended"| linux_pam
+    samba -->|"recommended"| lmdb
+    samba -->|"recommended"| mitkrb
+    samba -->|"recommended"| openldap
+    samba -.->|"optional"| avahi
+    bind["bind 9.20.31"]
+    samba -.->|"optional"| bind
+    samba -.->|"optional"| cups
+    samba -.->|"optional"| cyrus_sasl
+    samba -.->|"optional"| gdb
+    samba -.->|"optional"| git
+    samba -.->|"optional"| gnupg2
+    samba -.->|"optional"| libaio
+    samba -.->|"optional"| libarchive
+    samba -.->|"optional"| libcap_pam
+    samba -.->|"optional"| libgcrypt
+    samba -.->|"optional"| libnsl
+    samba -.->|"optional"| libunwind
+    samba -.->|"optional"| nss
+    samba -.->|"optional"| popt
+    talloc["talloc 2.5.0"]
+    samba -.->|"optional"| talloc
+    samba -.->|"optional"| vala
+    samba -.->|"optional"| valgrind
+    xfsprogs["xfsprogs 7.3.0"]
+    samba -.->|"optional"| xfsprogs
+    ffmpeg -.->|"optional"| speex
+    speex ==>|"required"| libogg
+    speex -.->|"optional"| valgrind
+    ffmpeg -.->|"optional"| texlive
+    ffmpeg -.->|"optional"| tl_installer
+    ffmpeg -.->|"optional"| v4l_utils
+    v4l_utils -->|"recommended"| alsa_lib
+    v4l_utils -->|"recommended"| glu
+    v4l_utils -->|"recommended"| libjpeg
+    v4l_utils -.->|"optional"| doxygen
+    v4l_utils -.->|"optional"| llvm
+    v4l_utils -.->|"optional"| qt6
+    v4l_utils -.->|"optional"| sdl2
+    ffmpeg -.->|"optional"| vulkan_loader
+    vulkan_loader ==>|"required"| cmake
+    vulkan_headers["vulkan-headers 1.4.363.0"]
+    vulkan_loader ==>|"required"| vulkan_headers
+    vulkan_loader ==>|"required"| xorg7_lib
+    vulkan_loader -->|"recommended, runtime"| mesa
+    vulkan_loader -->|"recommended"| wayland
+    vulkan_loader -.->|"optional"| git
+    xvid["xvid 1.3.7"]
+    ffmpeg -.->|"optional"| xvid
+    xvid -.->|"optional"| nasm
+    xvid -.->|"optional"| yasm
+    plasma_build ==>|"required"| gtk3
+    kf6_frameworks["kf6-frameworks"]
+    plasma_build ==>|"required"| kf6_frameworks
+    breeze_icons["breeze-icons"]
+    kf6_frameworks ==>|"required"| breeze_icons
+    breeze_icons ==>|"required"| extra_cmake_modules
+    breeze_icons ==>|"required"| qt6
+    breeze_icons -.->|"optional"| kf6_frameworks
+    breeze_icons -.->|"optional"| libxml2
+    kf6_frameworks ==>|"required"| docbook_xsl
+    kf6_frameworks ==>|"required"| extra_cmake_modules
+    extra_cmake_modules ==>|"required"| cmake
+    extra_cmake_modules -->|"recommended"| qt6
+    kf6_frameworks ==>|"required"| libcanberra
+    libdmtx["libdmtx 0.7.8"]
+    kf6_frameworks ==>|"required"| libdmtx
+    libdmtx ==>|"required"| cmake
+    kf6_frameworks ==>|"required"| libgcrypt
+    kf6_frameworks ==>|"required"| libical
+    kf6_frameworks ==>|"required"| libsecret
+    kf6_frameworks ==>|"required"| libxslt
+    kf6_frameworks ==>|"required"| lmdb
+    oxygen_icons["oxygen-icons 6.29.0"]
+    kf6_frameworks ==>|"required"| oxygen_icons
+    oxygen_icons ==>|"required"| cmake
+    plasma_wayland_protocols["plasma-wayland-protocols 1.21.0"]
+    kf6_frameworks ==>|"required"| plasma_wayland_protocols
+    plasma_wayland_protocols ==>|"required"| extra_cmake_modules
+    qca["qca 2.3.12"]
+    kf6_frameworks ==>|"required"| qca
+    qca ==>|"required"| cmake
+    qca ==>|"required"| make_ca
+    qca ==>|"required"| qt6
+    qca ==>|"required"| which
+    qca -.->|"optional"| cyrus_sasl
+    qca -.->|"optional"| doxygen
+    qca -.->|"optional"| gnupg2
+    qca -.->|"optional"| libgcrypt
+    qca -.->|"optional"| libgpg_error
+    qca -.->|"optional"| nspr
+    qca -.->|"optional"| nss
+    qca -.->|"optional"| p11_kit
+    kf6_frameworks ==>|"required"| qrencode
+    qrencode -->|"recommended"| libpng
+    qrencode -.->|"optional"| doxygen
+    qrencode -.->|"optional"| sdl2
+    shared_mime_info["shared-mime-info 2.5.1"]
+    kf6_frameworks ==>|"required"| shared_mime_info
+    shared_mime_info ==>|"required"| glib2
+    shared_mime_info ==>|"required"| libxml2
+    shared_mime_info -.->|"optional"| git
+    shared_mime_info -.->|"optional"| xmlto
+    kf6_frameworks ==>|"required"| wget
+    wget -->|"recommended"| libpsl
+    wget -->|"recommended, runtime"| make_ca
+    wget -.->|"optional"| gnutls
+    wget -.->|"optional"| libidn2
+    wget -.->|"optional"| libproxy
+    wget -.->|"optional"| valgrind
+    kf6_frameworks -->|"recommended"| aspell
+    aspell ==>|"required"| which
+    kf6_frameworks -->|"recommended"| avahi
+    avahi ==>|"required"| glib2
+    avahi -->|"recommended"| gtk3
+    libdaemon["libdaemon 0.14"]
+    avahi -->|"recommended"| libdaemon
+    avahi -.->|"optional"| doxygen
+    avahi -.->|"optional"| libevent
+    kf6_frameworks -->|"recommended, runtime"| doxygen
+    kf6_intro["kf6-intro"]
+    kf6_frameworks -->|"recommended"| kf6_intro
+    kf6_frameworks -->|"recommended"| polkit_qt
+    kf6_frameworks -->|"recommended"| vulkan_loader
+    zxing_cpp["zxing-cpp 3.2.0"]
+    kf6_frameworks -->|"recommended"| zxing_cpp
+    zxing_cpp ==>|"required"| cmake
+    kf6_frameworks -.->|"optional"| bluez
+    kf6_frameworks -.->|"optional"| gpgmepp
+    gpgmepp ==>|"required"| gpgme
+    imath["imath"]
+    kf6_frameworks -.->|"optional"| imath
+    imath ==>|"required"| cmake
+    imath -->|"recommended"| boost
+    kf6_frameworks -.->|"optional"| libavif
+    libavif ==>|"required"| dav1d
+    libavif ==>|"required"| svt_av1
+    libavif -->|"recommended"| libaom
+    libavif -.->|"optional"| gdk_pixbuf
+    libheif["libheif 1.23.7"]
+    kf6_frameworks -.->|"optional"| libheif
+    libheif -->|"recommended"| libaom
+    libde265["libde265 1.1.3"]
+    libheif -->|"recommended"| libde265
+    libheif -->|"recommended"| x265
+    libheif -.->|"optional"| brotli
+    libheif -.->|"optional"| dav1d
+    libheif -.->|"optional"| doxygen
+    libheif -.->|"optional"| ffmpeg
+    libheif -.->|"optional"| gdk_pixbuf
+    libheif -.->|"optional"| libjpeg
+    libheif -.->|"optional"| libpng
+    libheif -.->|"optional"| libwebp
+    libheif -.->|"optional"| openjpeg2
+    libheif -.->|"optional"| sdl2
+    libheif -.->|"optional"| svt_av1
+    libheif -.->|"optional"| tiff
+    libheif -.->|"optional"| x264
+    kf6_frameworks -.->|"optional"| libjxl
+    kf6_frameworks -.->|"optional"| libraw
+    libraw -->|"recommended"| jasper
+    libraw -->|"recommended"| lcms2
+    libraw -->|"recommended"| libjpeg
+    noto_fonts["noto-fonts"]
+    kf6_frameworks -.->|"optional, runtime"| noto_fonts
+    unzip["unzip 6.0"]
+    noto_fonts ==>|"required"| unzip
+    udisks2["udisks2 2.12.0"]
+    kf6_frameworks -.->|"optional"| udisks2
+    libblockdev["libblockdev 3.6.0"]
+    udisks2 ==>|"required"| libblockdev
+    udisks2 ==>|"required"| libgudev
+    udisks2 ==>|"required"| polkit
+    udisks2 -->|"recommended, sysv"| elogind
+    udisks2 -->|"recommended, runtime, systemd"| systemd
+    udisks2 -.->|"optional, runtime"| btrfs_progs
+    udisks2 -.->|"optional, runtime, sysv"| dbus
+    dosfstools["dosfstools 4.2"]
+    udisks2 -.->|"optional, runtime"| dosfstools
+    gptfdisk["gptfdisk 1.0.10"]
+    udisks2 -.->|"optional, runtime"| gptfdisk
+    udisks2 -.->|"optional"| gtk_doc
+    udisks2 -.->|"optional"| libxslt
+    lvm2["lvm2 2.03.44"]
+    udisks2 -.->|"optional"| lvm2
+    mdadm["mdadm 4.6"]
+    udisks2 -.->|"optional, runtime"| mdadm
+    udisks2 -.->|"optional, runtime"| xfsprogs
+    kf6_frameworks -.->|"optional"| upower
+    kirigami_addons["kirigami-addons 1.13.1"]
+    plasma_build ==>|"required"| kirigami_addons
+    kirigami_addons ==>|"required"| kf6_frameworks
+    kirigami_addons -->|"recommended"| vulkan_loader
+    kquickimageeditor["kquickimageeditor 0.6.2.1"]
+    plasma_build ==>|"required"| kquickimageeditor
+    kquickimageeditor ==>|"required"| kf6_frameworks
+    kquickimageeditor -.->|"optional"| opencv
+    opencv ==>|"required"| cmake
+    opencv ==>|"required"| libarchive
+    opencv -->|"recommended"| ffmpeg
+    opencv -->|"recommended"| gst10_plugins_base
+    opencv -->|"recommended"| gtk3
+    opencv -->|"recommended"| jasper
+    opencv -->|"recommended"| libavif
+    opencv -->|"recommended"| libexif
+    opencv -->|"recommended"| libjpeg
+    opencv -->|"recommended"| libpng
+    opencv -->|"recommended"| libwebp
+    opencv -->|"recommended"| openjpeg2
+    opencv -->|"recommended"| tiff
+    opencv -->|"recommended"| v4l_utils
+    xine_lib["xine-lib 1.2.13"]
+    opencv -->|"recommended"| xine_lib
+    opencv -.->|"optional"| apache_ant
+    opencv -.->|"optional"| doxygen
+    opencv -.->|"optional"| java
+    opencv -.->|"optional"| protobuf
+    plasma_build ==>|"required"| libdisplay_info
+    hwdata["hwdata 0.413"]
+    libdisplay_info ==>|"required"| hwdata
+    libnl["libnl 3.12.0"]
+    plasma_build ==>|"required"| libnl
+    plasma_build ==>|"required"| libpwquality
+    libqalculate["libqalculate 5.13.1"]
+    plasma_build ==>|"required"| libqalculate
+    libqalculate ==>|"required"| curl
+    libqalculate ==>|"required"| icu
+    libqalculate ==>|"required"| libxml2
+    libqalculate -.->|"optional"| doxygen
+    plasma_build ==>|"required"| libxcvt
+    plasma_build ==>|"required"| libxkbcommon
+    libxkbcommon ==>|"required, runtime"| xkeyboard_config
+    xkeyboard_config ==>|"required"| xorg7_lib
+    xkeyboard_config -.->|"optional"| libxkbcommon
+    xorg7_app["xorg7-app"]
+    xkeyboard_config -.->|"optional"| xorg7_app
+    libxkbcommon -->|"recommended"| libxcb
+    libxkbcommon -->|"recommended"| wayland
+    wayland ==>|"required"| libxml2
+    wayland -.->|"optional"| doxygen
+    wayland -.->|"optional"| graphviz
+    wayland -.->|"optional"| xmlto
+    libxkbcommon -->|"recommended"| wayland_protocols
+    libxkbcommon -.->|"optional"| doxygen
+    libxkbcommon -.->|"optional"| xorg_server
+    xwayland["xwayland 24.1.15"]
+    libxkbcommon -.->|"optional"| xwayland
+    xwayland ==>|"required"| libxcvt
+    xwayland ==>|"required"| pixman
+    xwayland ==>|"required"| wayland_protocols
+    xwayland ==>|"required, runtime"| xorg7_app
+    xwayland ==>|"required"| xorg7_font
+    xwayland -->|"recommended"| libepoxy
+    xwayland -->|"recommended"| libtirpc
+    xwayland -->|"recommended"| mesa
+    xwayland -.->|"optional"| git
+    libei["libei 1.6.0"]
+    xwayland -.->|"optional"| libei
+    xwayland -.->|"optional"| libgcrypt
+    xwayland -.->|"optional"| nettle
+    xwayland -.->|"optional"| xmlto
+    xorg7_legacy["xorg7-legacy"]
+    xwayland -.->|"optional"| xorg7_legacy
+    plasma_build ==>|"required"| mesa
+    plasma_build ==>|"required"| opencv
+    phonon["phonon 4.12.0"]
+    plasma_build ==>|"required"| phonon
+    phonon ==>|"required"| cmake
+    phonon ==>|"required"| extra_cmake_modules
+    phonon ==>|"required"| glib2
+    phonon_backend_vlc["phonon-backend-vlc 0.12.0"]
+    phonon ==>|"required, runtime"| phonon_backend_vlc
+    phonon_backend_vlc ==>|"required"| phonon
+    vlc["vlc 3.0.24"]
+    phonon_backend_vlc ==>|"required"| vlc
+    phonon ==>|"required"| qt6
+    phonon -.->|"optional"| pulseaudio
+    pipewire["pipewire 1.6.11"]
+    plasma_build ==>|"required"| pipewire
+    pipewire -->|"recommended"| bluez
+    pipewire -->|"recommended, sysv"| dbus
+    pipewire -->|"recommended"| gst10_plugins_base
+    pipewire -->|"recommended"| gstreamer10
+    pipewire -->|"recommended"| pulseaudio
+    pipewire -->|"recommended"| sbc
+    sbc -.->|"optional"| libsndfile
+    pipewire -->|"recommended"| v4l_utils
+    wireplumber["wireplumber 0.5.19"]
+    pipewire -->|"recommended, runtime"| wireplumber
+    wireplumber ==>|"required, sysv"| elogind
+    wireplumber ==>|"required"| glib2
+    wireplumber ==>|"required, systemd"| linux_pam
+    wireplumber ==>|"required"| pipewire
+    wireplumber ==>|"required, runtime, systemd"| systemd
+    wireplumber -->|"recommended"| lua
+    wireplumber -.->|"optional"| doxygen
+    pipewire -.->|"optional"| alsa_lib
+    pipewire -.->|"optional"| avahi
+    pipewire -.->|"optional"| doxygen
+    pipewire -.->|"optional"| fdk_aac
+    pipewire -.->|"optional"| ffmpeg
+    pipewire -.->|"optional"| graphviz
+    pipewire -.->|"optional"| libcanberra
+    pipewire -.->|"optional"| libdrm
+    pipewire -.->|"optional"| libsndfile
+    flac["flac 1.5.0"]
+    libsndfile -->|"recommended"| flac
+    libsndfile -->|"recommended"| libvorbis
+    libsndfile -->|"recommended"| opus
+    libsndfile -.->|"optional"| alsa_lib
+    libsndfile -.->|"optional"| lame
+    mpg123["mpg123 1.33.7"]
+    libsndfile -.->|"optional"| mpg123
+    libsndfile -.->|"optional"| speex
+    pipewire -.->|"optional"| libusb
+    libusb -.->|"optional"| doxygen
+    libusb -.->|"optional"| umockdev
+    pipewire -.->|"optional"| libxcb
+    pipewire -.->|"optional"| opus
+    pipewire -.->|"optional"| sdl2
+    pipewire -.->|"optional"| valgrind
+    pipewire -.->|"optional"| vulkan_loader
+    pipewire -.->|"optional"| xorg7_lib
+    pulseaudio_qt["pulseaudio-qt 1.8.1"]
+    plasma_build ==>|"required"| pulseaudio_qt
+    pulseaudio_qt ==>|"required"| kf6_frameworks
+    pulseaudio_qt ==>|"required"| pulseaudio
+    plasma_build ==>|"required"| qca
+    qcoro["qcoro 0.13.0"]
+    plasma_build ==>|"required"| qcoro
+    qcoro ==>|"required"| qt6
+    qtkeychain["qtkeychain 0.16.0"]
+    plasma_build ==>|"required"| qtkeychain
+    qtkeychain ==>|"required"| qt6
+    plasma_build ==>|"required"| sassc
+    taglib["taglib 2.3.2"]
+    plasma_build ==>|"required"| taglib
+    taglib ==>|"required"| cmake
+    utfcpp["utfcpp 5.0.0"]
+    taglib ==>|"required"| utfcpp
+    utfcpp ==>|"required"| cmake
+    tesseract["tesseract 5.5.3"]
+    plasma_build ==>|"required"| tesseract
+    leptonica["leptonica 1.87.0"]
+    tesseract ==>|"required"| leptonica
+    leptonica -->|"recommended"| libjpeg
+    leptonica -->|"recommended"| libpng
+    leptonica -->|"recommended"| libwebp
+    leptonica -->|"recommended"| openjpeg2
+    leptonica -->|"recommended"| tiff
+    tesseract -->|"recommended"| curl
+    tesseract -->|"recommended"| icu
+    tesseract -->|"recommended"| libarchive
+    libarchive -.->|"optional"| libxml2
+    libarchive -.->|"optional"| lzo
+    libarchive -.->|"optional"| nettle
+    tesseract -->|"recommended"| pango
+    plasma_build ==>|"required"| wayland
+    xdotool["xdotool 4.20260303.1"]
+    plasma_build ==>|"required"| xdotool
+    xdotool ==>|"required"| xorg7_lib
+    gnome_session["gnome-session 51.0"]
+    xdotool -.->|"optional"| gnome_session
+    gnome_session ==>|"required"| consolekit
+    gnome_session ==>|"required"| gtk3
+    gnome_session ==>|"required"| json_glib
+    gnome_session ==>|"required"| upower
+    gnome_session -.->|"optional"| xmlto
+    openbox["openbox 3.6.1"]
+    xdotool -.->|"optional"| openbox
+    openbox ==>|"required"| pango
+    openbox -.->|"optional, runtime"| dbus
+    openbox -.->|"optional"| imagemagick
+    imlib2["imlib2 1.13.0"]
+    openbox -.->|"optional"| imlib2
+    openbox -.->|"optional"| librsvg
+    openbox -.->|"optional"| startup_notification
+    xdotool -.->|"optional"| ruby
+    xdotool -.->|"optional"| xorg_server
+    xdotool -.->|"optional"| xorg7_app
+    xorg7_app ==>|"required"| libpng
+    xorg7_app ==>|"required"| mesa
+    xbitmaps["xbitmaps 1.1.4"]
+    xorg7_app ==>|"required"| xbitmaps
+    xorg7_app ==>|"required"| xcb_util
+    xorg7_app -.->|"optional"| linux_pam
+    plasma_build -->|"recommended, runtime"| accountsservice
+    bolt["bolt 0.9.11"]
+    plasma_build -->|"recommended"| bolt
+    bolt ==>|"required"| glib2
+    bolt ==>|"required"| polkit
+    bolt -.->|"optional"| umockdev
+    umockdev ==>|"required"| libgudev
+    libpcap["libpcap 1.11.1"]
+    umockdev ==>|"required"| libpcap
+    umockdev ==>|"required"| vala
+    umockdev -.->|"optional"| gtk_doc
+    umockdev -.->|"optional"| valgrind
+    umockdev -.->|"optional"| which
+    plasma_build -->|"recommended, runtime"| breeze_icons
+    plasma_build -->|"recommended"| gsettings_desktop_schemas
+    kio_extras["kio-extras"]
+    plasma_build -->|"recommended, runtime"| kio_extras
+    kdsoap_ws_discovery_client["kdsoap-ws-discovery-client 0.4.0"]
+    kio_extras ==>|"required"| kdsoap_ws_discovery_client
+    kdsoap_ws_discovery_client ==>|"required"| doxygen
+    kdsoap_ws_discovery_client ==>|"required"| extra_cmake_modules
+    kdsoap["kdsoap 2.3.0"]
+    kdsoap_ws_discovery_client ==>|"required"| kdsoap
+    kio_extras ==>|"required"| kf6_frameworks
+    kio_extras ==>|"required"| libproxy
+    libproxy ==>|"required"| cmake
+    libproxy -.->|"optional"| python2
+    libproxy -.->|"optional"| webkitgtk
+    plasma_activities_stats["plasma-activities-stats"]
+    kio_extras ==>|"required"| plasma_activities_stats
+    plasma_activities["plasma-activities"]
+    plasma_activities_stats ==>|"required"| plasma_activities
+    kio_extras ==>|"required"| qcoro
+    libkexiv2["libkexiv2"]
+    kio_extras -->|"recommended"| libkexiv2
+    exiv2["exiv2 0.28.9"]
+    libkexiv2 ==>|"required"| exiv2
+    kdelibs["kdelibs"]
+    libkexiv2 ==>|"required"| kdelibs
+    kio_extras -.->|"optional"| libtirpc
+    kio_extras -.->|"optional"| samba
+    kio_extras -.->|"optional"| taglib
+    plasma_build -->|"recommended"| libcanberra
+    plasma_build -->|"recommended"| libpcap
+    libpcap -.->|"optional"| bluez
+    libpcap -.->|"optional"| libnl
+    libpcap -.->|"optional"| libusb
+    plasma_build -->|"recommended"| libwacom
+    plasma_build -->|"recommended"| linux_pam
+    plasma_build -->|"recommended"| lm_sensors
+    plasma_build -->|"recommended"| oxygen_icons
+    plasma_build -->|"recommended"| pciutils
+    pciutils -->|"recommended, runtime"| hwdata
+    power_profiles_daemon["power-profiles-daemon"]
+    plasma_build -->|"recommended"| power_profiles_daemon
+    power_profiles_daemon ==>|"required"| polkit
+    power_profiles_daemon ==>|"required"| upower
+    power_profiles_daemon -.->|"optional"| gtk_doc
+    power_profiles_daemon -.->|"optional"| umockdev
+    smartmontools["smartmontools 7.5"]
+    plasma_build -->|"recommended, runtime"| smartmontools
+    smartmontools -.->|"optional, runtime"| curl
+    smartmontools -.->|"optional, runtime"| gnupg2
+    smartmontools -.->|"optional, runtime"| lynx
+    smartmontools -.->|"optional, runtime"| wget
+    plasma_build -->|"recommended, runtime"| xdg_desktop_portal
+    xdg_desktop_portal ==>|"required, runtime"| dbus
+    xdg_desktop_portal ==>|"required"| fuse3
+    fuse3 -.->|"optional"| doxygen
+    xdg_desktop_portal ==>|"required"| gdk_pixbuf
+    gdk_pixbuf ==>|"required"| glib2
+    gdk_pixbuf ==>|"required"| shared_mime_info
+    glycin["glycin 2.2.6"]
+    gdk_pixbuf -->|"recommended"| glycin
+    gdk_pixbuf -.->|"optional, runtime"| libavif
+    gdk_pixbuf -.->|"optional"| libjpeg
+    gdk_pixbuf -.->|"optional, runtime"| libjxl
+    gdk_pixbuf -.->|"optional"| libpng
+    gdk_pixbuf -.->|"optional, runtime"| librsvg
+    gdk_pixbuf -.->|"optional"| tiff
+    xdg_desktop_portal ==>|"required"| json_glib
+    xdg_desktop_portal ==>|"required"| pipewire
+    xdg_desktop_portal ==>|"required"| xdg_desktop_portal_gnome
+    xdg_desktop_portal_gnome ==>|"required"| gnome_desktop
+    xdg_desktop_portal_gnome ==>|"required"| gtk4
+    libadwaita1["libadwaita1"]
+    xdg_desktop_portal_gnome ==>|"required"| libadwaita1
+    xdg_desktop_portal_gnome ==>|"required"| xdg_desktop_portal
+    xdg_desktop_portal_gtk["xdg-desktop-portal-gtk 1.15.3"]
+    xdg_desktop_portal_gnome ==>|"required, runtime"| xdg_desktop_portal_gtk
+    xdg_desktop_portal ==>|"required, runtime"| xdg_desktop_portal_gtk
+    xdg_desktop_portal_gtk ==>|"required"| gtk3
+    xdg_desktop_portal_gtk ==>|"required"| xdg_desktop_portal
+    xdg_desktop_portal_gtk -->|"recommended"| gnome_desktop
+    xdg_desktop_portal_lxqt["xdg-desktop-portal-lxqt 1.5.0"]
+    xdg_desktop_portal ==>|"required"| xdg_desktop_portal_lxqt
+    libfm_qt["libfm-qt 2.5.0"]
+    xdg_desktop_portal_lxqt ==>|"required"| libfm_qt
+    xdg_desktop_portal_lxqt ==>|"required"| lxqt_kwindowsystem
+    xdg_desktop_portal_lxqt ==>|"required, runtime"| xdg_desktop_portal
+    xdg_desktop_portal_wlr["xdg-desktop-portal-wlr 0.8.3"]
+    xdg_desktop_portal ==>|"required"| xdg_desktop_portal_wlr
+    xdg_desktop_portal_wlr ==>|"required, sysv"| elogind
+    inih["inih 63"]
+    xdg_desktop_portal_wlr ==>|"required"| inih
+    xdg_desktop_portal_wlr ==>|"required"| libdrm
+    xdg_desktop_portal_wlr ==>|"required"| mesa
+    xdg_desktop_portal_wlr ==>|"required"| pipewire
+    xdg_desktop_portal_wlr ==>|"required, systemd"| systemd
+    xdg_desktop_portal_wlr ==>|"required"| wayland
+    xdg_desktop_portal_wlr ==>|"required"| wayland_protocols
+    xdg_desktop_portal_wlr ==>|"required"| xdg_desktop_portal
+    xdg_desktop_portal_wlr -->|"recommended"| xdg_desktop_portal_gtk
+    xdg_desktop_portal -->|"recommended"| bubblewrap
+    bubblewrap -.->|"optional"| libseccomp
+    bubblewrap -.->|"optional"| libxslt
+    geoclue2["geoclue2 2.8.2"]
+    xdg_desktop_portal -.->|"optional"| geoclue2
+    geoclue2 ==>|"required"| json_glib
+    libsoup3["libsoup3 3.8.1"]
+    geoclue2 ==>|"required"| libsoup3
+    geoclue2 -->|"recommended"| libnotify
+    geoclue2 -->|"recommended"| vala
+    geoclue2 -.->|"optional"| avahi
+    geoclue2 -.->|"optional"| gtk_doc
+    libportal["libportal 0.9.1"]
+    xdg_desktop_portal -.->|"optional"| libportal
+    libportal -->|"recommended"| gtk3
+    libportal -->|"recommended"| gtk4
+    libportal -->|"recommended, runtime"| xdg_desktop_portal
+    libportal -->|"recommended"| xdg_desktop_portal_gnome
+    libportal -->|"recommended, runtime"| xdg_desktop_portal_gtk
+    libportal -->|"recommended"| xdg_desktop_portal_lxqt
+    libportal -.->|"optional"| qt6
+    libportal -.->|"optional"| vala
+    xdg_desktop_portal -.->|"optional"| umockdev
+    plasma_build -->|"recommended, runtime"| xwayland
+    appstream["appstream 1.2.3"]
+    plasma_build -.->|"optional"| appstream
+    appstream ==>|"required"| curl
+    appstream ==>|"required, sysv"| elogind
+    appstream ==>|"required"| itstool
+    libfyaml["libfyaml 0.9.6"]
+    appstream ==>|"required"| libfyaml
+    libfyaml -->|"recommended"| libyaml
+    libfyaml -.->|"optional"| git
+    libfyaml -.->|"optional"| llvm
+    appstream ==>|"required"| libxml2
+    libxmlb["libxmlb 0.3.30"]
+    appstream ==>|"required"| libxmlb
+    libxmlb ==>|"required"| glib2
+    libxmlb -.->|"optional"| gtk_doc
+    appstream ==>|"required"| libxslt
+    appstream ==>|"required"| wayland
+    appstream -->|"recommended"| docbook_xsl_ns
+    appstream -.->|"optional"| qt6
+    plasma_build -.->|"optional"| glu
+    glu ==>|"required"| mesa
+    plasma_build -.->|"optional"| ibus
+    qtwebengine["qtwebengine 6.140.0"]
+    plasma_build -.->|"optional"| qtwebengine
+    qtwebengine ==>|"required"| cups
+    nodejs["nodejs 26.13.1"]
+    qtwebengine ==>|"required"| nodejs
+    nodejs ==>|"required"| which
+    nodejs -->|"recommended"| brotli
+    nodejs -->|"recommended"| c_ares
+    nodejs -->|"recommended"| icu
+    nodejs -->|"recommended"| libuv
+    nodejs -->|"recommended"| nghttp2
+    simdutf["simdutf 9.5.0"]
+    nodejs -->|"recommended"| simdutf
+    qtwebengine ==>|"required"| nss
+    qtwebengine ==>|"required"| pciutils
+    qtwebengine ==>|"required"| qt6
+    qtwebengine ==>|"required"| rust_bindgen
+    rust_bindgen ==>|"required, runtime"| llvm
+    rust_bindgen ==>|"required"| rust
+    qtwebengine -->|"recommended"| alsa_lib
+    qtwebengine -->|"recommended"| ffmpeg
+    qtwebengine -->|"recommended"| icu
+    qtwebengine -->|"recommended"| libwebp
+    qtwebengine -->|"recommended"| libxslt
+    qtwebengine -->|"recommended"| openjpeg2
+    qtwebengine -->|"recommended"| opus
+    qtwebengine -->|"recommended"| pipewire
+    qtwebengine -->|"recommended"| pulseaudio
+    qtwebengine -.->|"optional"| mitkrb
+    qtwebengine -.->|"optional"| poppler
+    polkit_gnome["polkit-gnome 0.105"]
+    polkit -.->|"optional, runtime"| polkit_gnome
+    polkit_gnome ==>|"required"| accountsservice
+    polkit_gnome ==>|"required"| gtk3
+    polkit_gnome ==>|"required"| intltool
+    polkit_gnome ==>|"required"| polkit
+    elogind -.->|"optional"| valgrind
+    elogind -.->|"optional"| zsh
+    zsh -.->|"optional"| valgrind
+    alsa_lib -->|"recommended, runtime, systemd"| systemd
+    alsa_lib -.->|"optional"| doxygen
+    libcanberra -->|"recommended"| gstreamer10
+    libcanberra -->|"recommended"| gtk3
+    sound_theme_freedesktop["sound-theme-freedesktop 0.8"]
+    libcanberra -->|"recommended, runtime"| sound_theme_freedesktop
+    sound_theme_freedesktop ==>|"required"| intltool
+    libcanberra -.->|"optional"| pulseaudio
+    vim -.->|"optional"| lua
+    vim -.->|"optional"| rsync
+    vim -.->|"optional"| ruby
+    vim -.->|"optional"| wget
+    openssh -.->|"optional"| xorg7_app
+    curl -.->|"optional"| mitkrb
+    curl -.->|"optional"| openldap
+    curl -.->|"optional"| openssh
+    curl -.->|"optional, runtime"| samba
+    stunnel["stunnel 5.82"]
+    curl -.->|"optional"| stunnel
+    stunnel -.->|"optional"| libnsl
+    curl -.->|"optional"| valgrind
+    cmake -->|"recommended"| libarchive
+    cmake -->|"recommended"| libuv
+    cmake -->|"recommended"| nghttp2
+    cmake -.->|"optional"| gcc
+    cmake -.->|"optional"| git
+    cmake -.->|"optional"| mercurial
+    mercurial -.->|"optional"| git
+    mercurial -.->|"optional, runtime"| openssh
+    mercurial -.->|"optional"| rust
+    mercurial -.->|"optional"| subversion
+    subversion ==>|"required"| apr_util
+    serf["serf 1.3.10"]
+    subversion -->|"recommended"| serf
+    serf ==>|"required"| apr_util
+    scons["scons 4.11.1"]
+    serf ==>|"required"| scons
+    serf -.->|"optional"| mitkrb
+    subversion -->|"recommended"| swig
+    subversion -.->|"optional"| apache
+    subversion -.->|"optional"| apache_ant
+    apache_ant ==>|"required"| glib2
+    apache_ant ==>|"required"| openjdk
+    subversion -.->|"optional"| boost
+    subversion -.->|"optional"| cyrus_sasl
+    subversion -.->|"optional"| dbus
+    subversion -.->|"optional"| doxygen
+    subversion -.->|"optional"| gnome_keyring
+    gnome_keyring ==>|"required"| dbus
+    gnome_keyring ==>|"required"| gcr
+    gnome_keyring -->|"recommended"| libxslt
+    gnome_keyring -->|"recommended"| linux_pam
+    gnome_keyring -->|"recommended"| openssh
+    subversion -.->|"optional"| libsecret
+    subversion -.->|"optional"| openjdk
+    subversion -.->|"optional"| ruby
+    subversion -.->|"optional"| swig
+    mercurial -.->|"optional"| which
+    cmake -.->|"optional"| openjdk
+    cmake -.->|"optional"| qt6
+    cmake -.->|"optional"| subversion
+    doxygen ==>|"required"| git
+    doxygen -->|"recommended"| qt6
+    doxygen -.->|"optional"| graphviz
+    doxygen -.->|"optional"| gs
+    doxygen -.->|"optional"| libxml2
+    doxygen -.->|"optional"| llvm
+    doxygen -.->|"optional"| texlive
+    doxygen -.->|"optional"| tl_installer
+    xapian["xapian 2.0.0"]
+    doxygen -.->|"optional"| xapian
+    xapian -.->|"optional"| valgrind
+    libxml2 -.->|"optional"| doxygen
+    libxml2 -.->|"optional"| libxslt
+    docbook_xsl -.->|"optional, runtime"| apache_ant
+    docbook_xsl -.->|"optional"| apache_ant
+    docbook_xsl -.->|"optional, runtime"| libxslt
+    docbook_xsl -.->|"optional, runtime"| ruby
+    docbook_xsl -.->|"optional, runtime"| zip
+    xmlto ==>|"required"| libxslt
+    xmlto -.->|"optional, runtime"| fop
+    xmlto -.->|"optional, runtime"| lynx
+    emacs -->|"recommended"| gnutls
+    emacs -->|"recommended"| harfbuzz
+    emacs -->|"recommended"| jansson
+    emacs -->|"recommended"| tiff
+    tiff -->|"recommended"| cmake
+    tiff -.->|"optional"| freeglut
+    tiff -.->|"optional"| libjpeg
+    tiff -.->|"optional"| libwebp
+    emacs -.->|"optional"| alsa_lib
+    emacs -.->|"optional"| cairo
+    emacs -.->|"optional"| dbus
+    emacs -.->|"optional"| gpm
+    emacs -.->|"optional"| gsettings_desktop_schemas
+    emacs -.->|"optional"| gtk3
+    emacs -.->|"optional"| imagemagick
+    imagemagick -->|"recommended"| xorg7_lib
+    imagemagick -.->|"optional"| cups
+    imagemagick -.->|"optional"| curl
+    enscript["enscript 1.6.6"]
+    imagemagick -.->|"optional"| enscript
+    enscript -.->|"optional"| texlive
+    enscript -.->|"optional"| tl_installer
+    imagemagick -.->|"optional"| ffmpeg
+    imagemagick -.->|"optional"| fftw
+    gimp["gimp 3.2.8"]
+    imagemagick -.->|"optional"| gimp
+    gimp ==>|"required"| appstream
+    gimp ==>|"required"| gegl
+    gimp ==>|"required"| gexiv2
+    gexiv2 ==>|"required"| exiv2
+    exiv2 ==>|"required"| cmake
+    exiv2 -->|"recommended"| brotli
+    exiv2 -->|"recommended"| curl
+    exiv2 -->|"recommended"| inih
+    exiv2 -.->|"optional"| doxygen
+    exiv2 -.->|"optional"| graphviz
+    exiv2 -.->|"optional"| libxslt
+    gexiv2 -->|"recommended"| vala
+    gexiv2 -.->|"optional"| gtk_doc
+    glib_networking["glib-networking 2.90.1"]
+    gimp ==>|"required"| glib_networking
+    glib_networking ==>|"required"| glib2
+    glib_networking ==>|"required"| gnutls
+    glib_networking -->|"recommended"| gsettings_desktop_schemas
+    glib_networking -->|"recommended"| make_ca
+    glib_networking -.->|"optional"| libproxy
+    gimp ==>|"required"| gtk3
+    gimp ==>|"required"| harfbuzz
+    gimp ==>|"required"| lcms2
+    lcms2 -.->|"optional"| libjpeg
+    lcms2 -.->|"optional"| tiff
+    libmypaint["libmypaint 1.6.1"]
+    gimp ==>|"required"| libmypaint
+    libmypaint ==>|"required"| intltool
+    libmypaint ==>|"required"| json_c
+    libmypaint -.->|"optional"| doxygen
+    gimp ==>|"required"| librsvg
+    gimp ==>|"required"| libxml2
+    mypaint_brushes["mypaint-brushes 2.0.2"]
+    gimp ==>|"required"| mypaint_brushes
+    mypaint_brushes ==>|"required, runtime"| libmypaint
+    gimp ==>|"required"| poppler
+    gimp ==>|"required"| tiff
+    gimp -->|"recommended"| graphviz
+    gimp -->|"recommended"| gs
+    gimp -->|"recommended"| iso_codes
+    gimp -->|"recommended"| libgudev
+    gimp -->|"recommended"| xdg_utils
+    xdg_utils ==>|"required"| lynx
+    xdg_utils ==>|"required"| xmlto
+    xdg_utils ==>|"required, runtime"| xorg7_app
+    xdg_utils -.->|"optional, runtime"| dbus
+    gimp -.->|"optional"| aalib
+    gimp -.->|"optional"| alsa_lib
+    gimp -.->|"optional"| gjs
+    gimp -.->|"optional"| libheif
+    gimp -.->|"optional"| libjxl
+    gimp -.->|"optional"| libmng
+    libmng ==>|"required"| lcms2
+    libmng ==>|"required"| libjpeg
+    gimp -.->|"optional"| libunwind
+    gimp -.->|"optional"| libwebp
+    gimp -.->|"optional"| lua
+    gimp -.->|"optional"| openjpeg2
+    imagemagick -.->|"optional"| gnupg2
+    imagemagick -.->|"optional"| graphviz
+    imagemagick -.->|"optional"| gs
+    imagemagick -.->|"optional"| inkscape
+    imagemagick -.->|"optional"| jasper
+    jasper ==>|"required"| cmake
+    jasper -->|"recommended"| libjpeg
+    jasper -.->|"optional"| doxygen
+    jasper -.->|"optional"| freeglut
+    jasper -.->|"optional"| texlive
+    imagemagick -.->|"optional"| lcms2
+    libgxps["libgxps 0.3.2"]
+    imagemagick -.->|"optional"| libgxps
+    libgxps ==>|"required"| cairo
+    libgxps ==>|"required"| libarchive
+    libgxps -->|"recommended"| lcms2
+    libgxps -->|"recommended"| libjpeg
+    libgxps -->|"recommended"| libpng
+    libgxps -.->|"optional"| gtk_doc
+    imagemagick -.->|"optional"| libheif
+    imagemagick -.->|"optional"| libjpeg
+    imagemagick -.->|"optional"| libjxl
+    imagemagick -.->|"optional"| libpng
+    imagemagick -.->|"optional"| libraw
+    libreoffice["libreoffice 26.8.3"]
+    imagemagick -.->|"optional"| libreoffice
+    libreoffice ==>|"required"| libarchive
+    libreoffice ==>|"required"| wget
+    libreoffice ==>|"required"| which
+    libreoffice ==>|"required"| zip
+    libreoffice -->|"recommended"| apache_ant
+    libreoffice -->|"recommended"| boost
+    clucene["clucene 2.3.3.4"]
+    libreoffice -->|"recommended"| clucene
+    clucene ==>|"required"| cmake
+    clucene -->|"recommended"| boost
+    libreoffice -->|"recommended"| cups
+    libreoffice -->|"recommended"| curl
+    glm["glm 1.0.3"]
+    libreoffice -->|"recommended"| glm
+    libreoffice -->|"recommended"| glu
+    libreoffice -->|"recommended"| gpgmepp
+    graphite2["graphite2 1.3.14"]
+    libreoffice -->|"recommended"| graphite2
+    graphite2 ==>|"required"| cmake
+    graphite2 -.->|"optional"| doxygen
+    graphite2 -.->|"optional"| freetype2
+    graphite2 -.->|"optional"| harfbuzz
+    graphite2 -.->|"optional"| texlive
+    graphite2 -.->|"optional"| tl_installer
+    libreoffice -->|"recommended"| gst10_plugins_base
+    libreoffice -->|"recommended"| gtk3
+    libreoffice -->|"recommended"| harfbuzz
+    libreoffice -->|"recommended"| icu
+    libreoffice -->|"recommended"| lcms2
+    libreoffice -->|"recommended"| libatomic_ops
+    libreoffice -->|"recommended"| libepoxy
+    libepoxy ==>|"required"| mesa
+    libepoxy -.->|"optional"| doxygen
+    libreoffice -->|"recommended"| libjpeg
+    libreoffice -->|"recommended"| librsvg
+    libreoffice -->|"recommended"| libwebp
+    libreoffice -->|"recommended"| libxml2
+    libreoffice -->|"recommended"| libxslt
+    libreoffice -->|"recommended"| llvm
+    libreoffice -->|"recommended"| mesa
+    libreoffice -->|"recommended"| nss
+    libreoffice -->|"recommended"| openldap
+    libreoffice -->|"recommended"| poppler
+    libreoffice -->|"recommended"| postgresql
+    redland["redland 1.0.17"]
+    libreoffice -->|"recommended"| redland
+    rasqal["rasqal 0.9.33"]
+    redland ==>|"required"| rasqal
+    raptor["raptor 2.0.16"]
+    rasqal ==>|"required"| raptor
+    raptor ==>|"required"| curl
+    raptor ==>|"required"| libxslt
+    raptor -.->|"optional"| gtk_doc
+    raptor -.->|"optional"| icu
+    rasqal -.->|"optional"| libgcrypt
+    redland -.->|"optional"| mariadb
+    redland -.->|"optional"| postgresql
+    libreoffice -->|"recommended"| tiff
+    libreoffice -->|"recommended"| unixodbc
+    abseil_cpp["abseil-cpp 20260817.0"]
+    libreoffice -.->|"optional"| abseil_cpp
+    abseil_cpp ==>|"required"| cmake
+    libreoffice -.->|"optional"| avahi
+    libreoffice -.->|"optional"| bluez
+    libreoffice -.->|"optional"| dconf
+    libreoffice -.->|"optional"| desktop_file_utils
+    libreoffice -.->|"optional"| doxygen
+    libreoffice -.->|"optional"| evolution_data_server
+    libreoffice -.->|"optional"| gdb
+    libreoffice -.->|"optional"| gnutls
+    libreoffice -.->|"optional"| gtk4
+    libreoffice -.->|"optional"| kf6_frameworks
+    libreoffice -.->|"optional"| libpaper
+    libreoffice -.->|"optional"| mariadb
+    libreoffice -.->|"optional"| mitkrb
+    libreoffice -.->|"optional"| nasm
+    libreoffice -.->|"optional"| qt6
+    libreoffice -.->|"optional"| sane
+    sane -.->|"optional"| avahi
+    sane -.->|"optional"| cups
+    sane -.->|"optional"| libjpeg
+    sane -.->|"optional"| libusb
+    sane -.->|"optional"| texlive
+    sane -.->|"optional"| tiff
+    sane -.->|"optional"| tl_installer
+    sane -.->|"optional"| v4l_utils
+    libreoffice -.->|"optional"| valgrind
+    libreoffice -.->|"optional"| vlc
+    vlc -->|"recommended"| alsa_lib
+    vlc -->|"recommended"| desktop_file_utils
+    vlc -->|"recommended"| ffmpeg
+    liba52["liba52 0.8.0"]
+    vlc -->|"recommended"| liba52
+    vlc -->|"recommended"| libgcrypt
+    libmad["libmad 0.15.1b"]
+    vlc -->|"recommended"| libmad
+    vlc -->|"recommended"| lua
+    vlc -->|"recommended"| qt6
+    vlc -.->|"optional"| aalib
+    vlc -.->|"optional"| avahi
+    vlc -.->|"optional"| dav1d
+    vlc -.->|"optional"| dbus
+    faad2["faad2 2.11.4"]
+    vlc -.->|"optional"| faad2
+    faad2 ==>|"required"| cmake
+    vlc -.->|"optional"| flac
+    flac -.->|"optional"| docbook_utils
+    flac -.->|"optional"| doxygen
+    flac -.->|"optional"| libogg
+    flac -.->|"optional"| valgrind
+    vlc -.->|"optional"| fontconfig
+    freerdp["freerdp 3.33.1"]
+    vlc -.->|"optional"| freerdp
+    freerdp ==>|"required"| ffmpeg
+    freerdp ==>|"required"| icu
+    freerdp ==>|"required"| xorg7_lib
+    freerdp -->|"recommended"| cairo
+    freerdp -->|"recommended"| docbook_xsl
+    freerdp -->|"recommended"| fuse3
+    freerdp -->|"recommended"| json_c
+    freerdp -->|"recommended"| libusb
+    freerdp -->|"recommended"| libxkbcommon
+    freerdp -->|"recommended"| mitkrb
+    freerdp -->|"recommended"| wayland
+    freerdp -.->|"optional"| cups
+    faac["faac 2.2"]
+    freerdp -.->|"optional"| faac
+    freerdp -.->|"optional"| faad2
+    freerdp -.->|"optional"| fdk_aac
+    freerdp -.->|"optional"| lame
+    freerdp -.->|"optional"| linux_pam
+    freerdp -.->|"optional"| pulseaudio
+    freerdp -.->|"optional"| sdl3
+    sdl3 ==>|"required"| cmake
+    sdl3 -->|"recommended"| alsa_lib
+    sdl3 -->|"recommended"| libusb
+    sdl3 -->|"recommended"| libxkbcommon
+    sdl3 -->|"recommended"| mesa
+    sdl3 -->|"recommended"| pipewire
+    sdl3 -->|"recommended"| pulseaudio
+    sdl3 -->|"recommended"| vulkan_loader
+    sdl3 -->|"recommended"| wayland_protocols
+    sdl3 -->|"recommended"| xorg7_lib
+    sdl3 -.->|"optional"| ibus
+    vlc -.->|"optional"| freetype2
+    vlc -.->|"optional"| fribidi
+    vlc -.->|"optional"| gnutls
+    vlc -.->|"optional"| gst10_plugins_base
+    vlc -.->|"optional"| libaom
+    vlc -.->|"optional"| libarchive
+    vlc -.->|"optional"| libass
+    vlc -.->|"optional"| libcddb
+    libcddb -.->|"optional"| libcdio
+    vlc -.->|"optional"| libcdio
+    libdv["libdv 1.0.0"]
+    vlc -.->|"optional"| libdv
+    libdv -.->|"optional"| popt
+    libdvdcss["libdvdcss 1.6.0"]
+    vlc -.->|"optional"| libdvdcss
+    libdvdcss -.->|"optional"| doxygen
+    libdvdnav["libdvdnav 7.0.0"]
+    vlc -.->|"optional"| libdvdnav
+    libdvdread["libdvdread 7.1.1"]
+    libdvdnav ==>|"required"| libdvdread
+    vlc -.->|"optional"| libdvdread
+    vlc -.->|"optional"| libidn
+    libmpeg2["libmpeg2 0.5.1"]
+    vlc -.->|"optional"| libmpeg2
+    vlc -.->|"optional"| libnotify
+    vlc -.->|"optional"| libogg
+    vlc -.->|"optional"| libplacebo
+    vlc -.->|"optional"| libpng
+    vlc -.->|"optional"| libproxy
+    vlc -.->|"optional"| librsvg
+    vlc -.->|"optional"| libsamplerate
+    libsamplerate -.->|"optional"| alsa_lib
+    libsamplerate -.->|"optional"| fftw
+    libsamplerate -.->|"optional"| libsndfile
+    vlc -.->|"optional"| libssh2
+    vlc -.->|"optional"| libva
+    vlc -.->|"optional"| libvorbis
+    vlc -.->|"optional"| libvpx
+    vlc -.->|"optional"| libxml2
+    vlc -.->|"optional"| opus
+    vlc -.->|"optional"| protobuf
+    protobuf ==>|"required"| abseil_cpp
+    protobuf ==>|"required"| cmake
+    vlc -.->|"optional"| pulseaudio
+    vlc -.->|"optional"| samba
+    vlc -.->|"optional"| speex
+    vlc -.->|"optional"| taglib
+    vlc -.->|"optional"| v4l_utils
+    vlc -.->|"optional"| x264
+    vlc -.->|"optional, runtime"| xdg_utils
+    libreoffice -.->|"optional"| zxing_cpp
+    imagemagick -.->|"optional"| librsvg
+    imagemagick -.->|"optional"| libwebp
+    imagemagick -.->|"optional"| llvm
+    imagemagick -.->|"optional"| openjpeg2
+    imagemagick -.->|"optional"| pango
+    imagemagick -.->|"optional"| potrace
+    potrace -->|"recommended"| llvm
+    imagemagick -.->|"optional"| sane
+    seven_zip["seven-zip 26.06"]
+    imagemagick -.->|"optional"| seven_zip
+    imagemagick -.->|"optional"| texlive
+    imagemagick -.->|"optional"| tiff
+    imagemagick -.->|"optional"| tl_installer
+    imagemagick -.->|"optional"| wget
+    imagemagick -.->|"optional"| xdg_utils
+    xterm2["xterm2"]
+    imagemagick -.->|"optional"| xterm2
+    luit["luit 20260907"]
+    xterm2 ==>|"required"| luit
+    luit ==>|"required"| xorg7_app
+    xterm2 -.->|"optional"| emacs
+    xterm2 -.->|"optional"| valgrind
+    emacs -.->|"optional"| lcms2
+    emacs -.->|"optional"| libjpeg
+    emacs -.->|"optional"| libpng
+    emacs -.->|"optional"| librsvg
+    emacs -.->|"optional"| libseccomp
+    emacs -.->|"optional"| libwebp
+    emacs -.->|"optional"| libxml2
+    emacs -.->|"optional"| mitkrb
+    emacs -.->|"optional"| valgrind
+    glib2 -->|"recommended"| libxslt
+    glib2 -->|"recommended, runtime"| shared_mime_info
+    glib2 -.->|"optional"| cairo
+    glib2 -.->|"optional"| dbus
+    glib2 -.->|"optional"| docbook_xsl
+    glib2 -.->|"optional"| fuse3
+    glib2 -.->|"optional"| gdb
+    glib2 -.->|"optional"| gjs
+    glib2 -.->|"optional"| glib_networking
+    glib2 -.->|"optional"| gtk_doc
+    harfbuzz -->|"recommended"| graphite2
+    harfbuzz -->|"recommended"| icu
+    harfbuzz -->|"recommended"| libreoffice
+    harfbuzz -->|"recommended"| texlive
+    harfbuzz -.->|"optional"| cairo
+    harfbuzz -.->|"optional"| git
+    glew["glew 2.3.1"]
+    harfbuzz -.->|"optional"| glew
+    glew ==>|"required"| mesa
+    harfbuzz -.->|"optional"| gtk_doc
+    harfbuzz -.->|"optional"| mesa
+    freetype2 -->|"recommended"| libpng
+    freetype2 -.->|"optional"| brotli
+    freetype2 -.->|"optional"| librsvg
+    fontconfig -.->|"optional"| bubblewrap
+    fontconfig -.->|"optional"| curl
+    fontconfig -.->|"optional"| docbook_utils
+    fontconfig -.->|"optional"| json_c
+    fontconfig -.->|"optional"| libarchive
+    fontconfig -.->|"optional"| libxml2
+    fontconfig -.->|"optional"| texlive
+    fontconfig -.->|"optional"| tl_installer
+    xorg7_lib ==>|"required"| libxcb
+    xorg7_lib -->|"recommended, runtime"| dbus
+    xorg7_lib -.->|"optional"| fop
+    xorg7_lib -.->|"optional"| lynx
+    xorg7_lib -.->|"optional"| xmlto
+    dbus -.->|"optional"| doxygen
+    dbus -.->|"optional, runtime, systemd"| systemd
+    dbus -.->|"optional"| valgrind
+    dbus -.->|"optional"| xmlto
+    at_spi2_core ==>|"required"| glib2
+    at_spi2_core ==>|"required, runtime"| gsettings_desktop_schemas
+    at_spi2_core ==>|"required"| xorg7_lib
+    gtk3 ==>|"required"| gdk_pixbuf
+    gtk3 ==>|"required"| libepoxy
+    gtk3 ==>|"required"| pango
+    gtk3 -->|"recommended, runtime"| adwaita_icon_theme
+    adwaita_icon_theme ==>|"required"| gtk3
+    adwaita_icon_theme ==>|"required"| gtk4
+    adwaita_icon_theme ==>|"required"| librsvg
+    gtk3 -->|"recommended"| docbook_xsl
+    gtk3 -->|"recommended"| hicolor_icon_theme
+    gtk3 -->|"recommended"| iso_codes
+    gtk3 -->|"recommended"| libxkbcommon
+    gtk3 -->|"recommended"| libxslt
+    gtk3 -->|"recommended"| wayland
+    gtk3 -->|"recommended"| wayland_protocols
+    gtk3 -.->|"optional"| colord
+    gtk3 -.->|"optional"| cups
+    gtk3 -.->|"optional, runtime"| evince
+    evince ==>|"required"| adwaita_icon_theme
+    evince ==>|"required"| gsettings_desktop_schemas
+    evince ==>|"required"| gtk3
+    evince ==>|"required"| itstool
+    evince ==>|"required"| libhandy1
+    libhandy1 ==>|"required"| gtk3
+    libhandy1 -->|"recommended"| vala
+    libhandy1 -.->|"optional"| gtk_doc
+    evince ==>|"required"| libxml2
+    evince ==>|"required"| openjpeg2
+    evince -->|"recommended"| gnome_keyring
+    evince -->|"recommended"| libarchive
+    evince -->|"recommended"| libsecret
+    evince -->|"recommended"| poppler
+    evince -.->|"optional"| cups
+    evince -.->|"optional"| gnome_desktop
+    evince -.->|"optional"| gspell
+    gspell ==>|"required"| enchant
+    enchant ==>|"required"| aspell
+    enchant ==>|"required"| glib2
+    enchant ==>|"required"| vala
+    enchant -.->|"optional"| dbus_glib
+    dbus_glib ==>|"required"| dbus
+    dbus_glib ==>|"required"| glib2
+    dbus_glib -.->|"optional"| gtk_doc
+    enchant -.->|"optional"| doxygen
+    gspell ==>|"required"| gtk3
+    gspell ==>|"required"| icu
+    gspell -.->|"optional"| gtk_doc
+    gspell -.->|"optional"| vala
+    gspell -.->|"optional"| valgrind
+    evince -.->|"optional"| gst10_plugins_base
+    evince -.->|"optional"| libgxps
+    evince -.->|"optional"| texlive
+    evince -.->|"optional"| tiff
+    evince -.->|"optional"| tl_installer
+    gtk3 -.->|"optional"| gtk_doc
+    gtk3 -.->|"optional"| libcloudproviders
+    libcloudproviders ==>|"required"| vala
+    libcloudproviders -.->|"optional"| gtk_doc
+    gtk3 -.->|"optional"| sassc
+    gtk3 -.->|"optional"| tinysparql
+    tinysparql ==>|"required"| json_glib
+    tinysparql ==>|"required"| vala
+    tinysparql -->|"recommended"| icu
+    tinysparql -->|"recommended"| libsoup3
+    libsoup3 ==>|"required"| glib_networking
+    libsoup3 ==>|"required"| libpsl
+    libsoup3 ==>|"required"| libxml2
+    libsoup3 ==>|"required"| nghttp2
+    libsoup3 -->|"recommended"| vala
+    libsoup3 -.->|"optional"| apache
+    libsoup3 -.->|"optional"| brotli
+    libsoup3 -.->|"optional"| curl
+    libsoup3 -.->|"optional"| mitkrb
+    libsoup3 -.->|"optional"| php
+    libsoup3 -.->|"optional"| samba
+    localsearch["localsearch 3.12.0"]
+    tinysparql -->|"recommended, runtime"| localsearch
+    localsearch ==>|"required"| gexiv2
+    localsearch ==>|"required"| gst10_plugins_base
+    localsearch ==>|"required"| tinysparql
+    exempi["exempi 2.6.6"]
+    localsearch -->|"recommended"| exempi
+    exempi ==>|"required"| boost
+    exempi -.->|"optional"| valgrind
+    localsearch -->|"recommended"| ffmpeg
+    localsearch -->|"recommended"| giflib
+    localsearch -->|"recommended"| icu
+    localsearch -->|"recommended"| libexif
+    libexif -.->|"optional"| doxygen
+    libexif -.->|"optional"| graphviz
+    localsearch -->|"recommended"| libgxps
+    localsearch -->|"recommended"| libseccomp
+    localsearch -->|"recommended"| libwebp
+    localsearch -->|"recommended"| poppler
+    localsearch -->|"recommended"| upower
+    localsearch -.->|"optional"| cmake
+    localsearch -.->|"optional"| gst10_plugins_good
+    gst10_plugins_good ==>|"required"| gst10_plugins_base
+    gst10_plugins_good -->|"recommended"| cairo
+    gst10_plugins_good -->|"recommended"| flac
+    gst10_plugins_good -->|"recommended"| gdk_pixbuf
+    gst10_plugins_good -->|"recommended"| lame
+    gst10_plugins_good -->|"recommended"| libsoup3
+    gst10_plugins_good -->|"recommended"| libvpx
+    gst10_plugins_good -->|"recommended"| mpg123
+    mpg123 -->|"recommended"| alsa_lib
+    mpg123 -.->|"optional"| pulseaudio
+    mpg123 -.->|"optional"| sdl2
+    gst10_plugins_good -->|"recommended"| nasm
+    gst10_plugins_good -->|"recommended"| pulseaudio
+    gst10_plugins_good -.->|"optional"| aalib
+    gst10_plugins_good -.->|"optional"| gtk3
+    gst10_plugins_good -.->|"optional"| libdv
+    gst10_plugins_good -.->|"optional"| qt6
+    gst10_plugins_good -.->|"optional"| speex
+    gst10_plugins_good -.->|"optional"| taglib
+    gst10_plugins_good -.->|"optional"| v4l_utils
+    gst10_plugins_good -.->|"optional"| valgrind
+    gst10_plugins_good -.->|"optional"| wayland
+    libgsf["libgsf 1.14.60"]
+    localsearch -.->|"optional"| libgsf
+    libgsf ==>|"required"| glib2
+    libgsf ==>|"required"| libxml2
+    libgsf -->|"recommended"| gdk_pixbuf
+    libgsf -.->|"optional"| gtk_doc
+    totem_pl_parser["totem-pl-parser 3.26.7"]
+    localsearch -.->|"optional"| totem_pl_parser
+    totem_pl_parser -->|"recommended"| libarchive
+    totem_pl_parser -->|"recommended"| libgcrypt
+    totem_pl_parser -.->|"optional"| cmake
+    totem_pl_parser -.->|"optional"| gtk_doc
+    gvfs["gvfs 1.62.0"]
+    totem_pl_parser -.->|"optional"| gvfs
+    gvfs ==>|"required"| dbus
+    gcr4["gcr4 4.4.1"]
+    gvfs ==>|"required"| gcr4
+    gcr4 ==>|"required"| glib2
+    gcr4 ==>|"required"| libgcrypt
+    gcr4 ==>|"required"| p11_kit
+    gcr4 -->|"recommended"| gnupg2
+    gcr4 -->|"recommended"| gtk4
+    gcr4 -->|"recommended"| libsecret
+    gcr4 -->|"recommended"| libxslt
+    gcr4 -->|"recommended"| vala
+    gcr4 -.->|"optional"| gnutls
+    gcr4 -.->|"optional"| openssh
+    gcr4 -.->|"optional"| valgrind
+    gvfs ==>|"required"| glib2
+    gvfs ==>|"required"| libsecret
+    gvfs ==>|"required"| libusb
+    gvfs -->|"recommended, sysv"| elogind
+    gvfs -->|"recommended"| gtk3
+    gvfs -->|"recommended"| libcdio
+    gvfs -->|"recommended"| libgudev
+    gvfs -->|"recommended"| libsoup3
+    gvfs -->|"recommended, runtime, systemd"| systemd
+    gvfs -->|"recommended"| udisks2
+    gvfs -.->|"optional"| apache
+    gvfs -.->|"optional"| avahi
+    gvfs -.->|"optional"| bluez
+    gvfs -.->|"optional"| fuse3
+    gvfs -.->|"optional"| gnome_online_accounts
+    gvfs -.->|"optional"| gtk_doc
+    gvfs -.->|"optional"| libarchive
+    gvfs -.->|"optional"| libgcrypt
+    gvfs -.->|"optional"| libxml2
+    gvfs -.->|"optional"| libxslt
+    gvfs -.->|"optional"| openssh
+    gvfs -.->|"optional"| samba
+    tinysparql -.->|"optional"| avahi
+    tinysparql -.->|"optional"| graphviz
+    pixman -.->|"optional"| libpng
+    xorg_server ==>|"required, runtime"| xkeyboard_config
+    xorg_server ==>|"required"| xorg7_font
+    xcursor_themes["xcursor-themes 1.0.7"]
+    xorg7_font ==>|"required"| xcursor_themes
+    xcursor_themes ==>|"required"| xorg7_app
+    xorg_server -->|"recommended, sysv"| dbus
+    xorg_server -->|"recommended, runtime, sysv"| elogind
+    xorg_server -->|"recommended"| libepoxy
+    xorg_server -->|"recommended"| libtirpc
+    xorg_server -->|"recommended, runtime, systemd"| systemd
+    acpid["acpid 2.0.34"]
+    xorg_server -.->|"optional, runtime"| acpid
+    xorg_server -.->|"optional"| doxygen
+    xorg_server -.->|"optional"| fop
+    xorg_server -.->|"optional"| libgcrypt
+    xorg_server -.->|"optional"| libunwind
+    xorg_server -.->|"optional"| nettle
+    xorg_server -.->|"optional"| xcb_utilities
+    xcb_utilities ==>|"required"| libxcb
+    xcb_utilities ==>|"required"| xcb_util
+    xcb_util ==>|"required"| libxcb
+    xcb_util -.->|"optional"| doxygen
+    xorg_server -.->|"optional"| xkeyboard_config
+    xorg_server -.->|"optional"| xmlto

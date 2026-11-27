@@ -1,0 +1,241 @@
+[
+  {
+    "package": "extra-cmake-modules",
+    "level": "required",
+    "runtime": false
+  },
+  {
+    "package": "breeze-icons",
+    "level": "required",
+    "runtime": false
+  },
+  {
+    "package": "DocBook",
+    "level": "required",
+    "runtime": false
+  },
+  {
+    "package": "docbook-xsl",
+    "level": "required",
+    "runtime": false,
+    "version": "1.79.2"
+  },
+  {
+    "package": "libcanberra",
+    "level": "required",
+    "runtime": false,
+    "version": "0.30"
+  },
+  {
+    "package": "libdmtx",
+    "level": "required",
+    "runtime": false,
+    "version": "0.7.8"
+  },
+  {
+    "package": "libgcrypt",
+    "level": "required",
+    "runtime": false,
+    "version": "1.12.4"
+  },
+  {
+    "package": "libical",
+    "level": "required",
+    "runtime": false,
+    "version": "4.0.8"
+  },
+  {
+    "package": "libsecret",
+    "level": "required",
+    "runtime": false,
+    "version": "0.21.8.2"
+  },
+  {
+    "package": "libxslt",
+    "level": "required",
+    "runtime": false,
+    "version": "1.1.45"
+  },
+  {
+    "package": "lmdb",
+    "level": "required",
+    "runtime": false,
+    "version": "1.0.3"
+  },
+  {
+    "package": "oxygen-icons",
+    "level": "required",
+    "runtime": false,
+    "version": "6.29.0"
+  },
+  {
+    "package": "qca",
+    "level": "required",
+    "runtime": false,
+    "version": "2.3.12"
+  },
+  {
+    "package": "qrencode",
+    "level": "required",
+    "runtime": false,
+    "version": "4.1.1"
+  },
+  {
+    "package": "plasma-wayland-protocols",
+    "level": "required",
+    "runtime": false,
+    "version": "1.21.0"
+  },
+  {
+    "package": "PyYAML",
+    "level": "required",
+    "runtime": false,
+    "version": "6.0.4"
+  },
+  {
+    "package": "shared-mime-info",
+    "level": "required",
+    "runtime": false,
+    "version": "2.5.1"
+  },
+  {
+    "package": "perl-uri",
+    "level": "required",
+    "runtime": false
+  },
+  {
+    "package": "wget",
+    "level": "required",
+    "runtime": false,
+    "version": "1.25.0"
+  },
+  {
+    "package": "aspell",
+    "level": "recommended",
+    "runtime": false,
+    "version": "0.60.8.3"
+  },
+  {
+    "package": "avahi",
+    "level": "recommended",
+    "runtime": false,
+    "version": "0.9-rc5"
+  },
+  {
+    "package": "ModemManager",
+    "level": "recommended",
+    "runtime": false,
+    "version": "1.24.2"
+  },
+  {
+    "package": "NetworkManager",
+    "level": "recommended",
+    "runtime": false,
+    "version": "1.58.1"
+  },
+  {
+    "package": "polkit-qt",
+    "level": "recommended",
+    "runtime": false,
+    "version": "0.201.1"
+  },
+  {
+    "package": "vulkan-loader",
+    "level": "recommended",
+    "runtime": false,
+    "version": "1.4.363.0"
+  },
+  {
+    "package": "zxing-cpp",
+    "level": "recommended",
+    "runtime": false,
+    "version": "3.2.0"
+  },
+  {
+    "package": "kf6-intro",
+    "level": "recommended",
+    "runtime": false
+  },
+  {
+    "package": "bluez",
+    "level": "optional",
+    "runtime": false,
+    "version": "5.88"
+  },
+  {
+    "package": "noto-fonts",
+    "level": "optional",
+    "runtime": true
+  },
+  {
+    "package": "doxygen",
+    "level": "recommended",
+    "runtime": true,
+    "version": "1.18.0"
+  },
+  {
+    "package": "doxypypy",
+    "level": "recommended",
+    "runtime": false,
+    "version": "0.8.8.7"
+  },
+  {
+    "package": "doxyqml",
+    "level": "recommended",
+    "runtime": false,
+    "version": "0.6.0"
+  },
+  {
+    "package": "requests",
+    "level": "recommended",
+    "runtime": false,
+    "version": "2.34.2"
+  },
+  {
+    "package": "imath",
+    "level": "optional",
+    "runtime": false
+  },
+  {
+    "package": "libavif",
+    "level": "optional",
+    "runtime": false,
+    "version": "1.4.2"
+  },
+  {
+    "package": "libheif",
+    "level": "optional",
+    "runtime": false,
+    "version": "1.23.7"
+  },
+  {
+    "package": "libjxl",
+    "level": "optional",
+    "runtime": false,
+    "version": "0.13.0"
+  },
+  {
+    "package": "libraw",
+    "level": "optional",
+    "runtime": false,
+    "version": "0.22.3"
+  },
+  {
+    "package": "udisks2",
+    "level": "optional",
+    "runtime": false,
+    "version": "2.12.0"
+  },
+  {
+    "package": "upower",
+    "level": "optional",
+    "runtime": false,
+    "version": "1.91.5"
+  },
+  {
+    "package": "gpgmepp",
+    "level": "optional",
+    "runtime": false,
+    "version": "2.2.0"
+  }
+]

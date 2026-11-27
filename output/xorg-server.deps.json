@@ -1,0 +1,25 @@
+[
+  {
+    "package": "libxcvt",
+    "level": "required",
+    "runtime": false,
+    "version": "0.1.3"
+  },
+  {
+    "package": "pixman",
+    "level": "required",
+    "runtime": false,
+    "version": "0.46.4"
+  },
+  {
+    "package": "xorg7-font",
+    "level": "required",
+    "runtime": false
+  },
+  {
+    "package": "xkeyboard-config",
+    "level": "required",
+    "runtime": true,
+    "version": "2.49"
+  }
+]

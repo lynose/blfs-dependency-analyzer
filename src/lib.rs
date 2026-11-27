@@ -1,0 +1,12 @@
+//! BLFS (Beyond Linux From Scratch) dependency analyzer.
+//!
+//! Parses the BLFS DocBook XML sources, extracts the package dependency
+//! relationships (required / recommended / optional, with `runtime` markers
+//! and revision variants), and provides a dependency graph with tree
+//! extraction and visualization (ASCII + Mermaid) output.
+
+pub mod entities;
+pub mod graph;
+pub mod models;
+pub mod parser;
+pub mod viz;
