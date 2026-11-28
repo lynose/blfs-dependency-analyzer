@@ -239,4 +239,156 @@ mod tests {
         assert_eq!(dependents.len(), 1);
         assert_eq!(dependents[0].0, "b");
     }
+
+    #[test]
+    fn duplicate_packages_keep_first() {
+        let first = pkg("dup", &[("one", Level::Required)]);
+        let second = pkg("dup", &[("two", Level::Optional)]);
+        let graph = DependencyGraph::new(vec![first, second], Level::ALL.to_vec());
+        assert_eq!(graph.len(), 1);
+        let deps = graph.get_deps_by_package_name("dup");
+        assert_eq!(deps.len(), 1);
+        assert_eq!(deps[0].package, "one");
+    }
+
+    #[test]
+    fn empty_graph_queries_return_none() {
+        let graph = DependencyGraph::new(Vec::new(), Level::ALL.to_vec());
+        assert!(graph.is_empty());
+        assert!(graph.package_names().is_empty());
+        assert!(graph.get_package("x").is_none());
+        assert!(graph.full_dep_tree("x").is_none());
+        assert!(graph.get_deps_by_package_name("x").is_empty());
+        assert!(graph.dependents_of("x").is_empty());
+        assert!(graph.unresolved_dependencies().is_empty());
+    }
+
+    #[test]
+    fn package_names_are_sorted_and_lookup_is_case_insensitive() {
+        let graph = DependencyGraph::new(
+            vec![pkg("charlie", &[]), pkg("alpha", &[]), pkg("bravo", &[])],
+            Level::ALL.to_vec(),
+        );
+        assert_eq!(graph.package_names(), vec!["alpha", "bravo", "charlie"]);
+        assert!(graph.get_package("ALPHA").is_some());
+        assert!(graph.get_package("Alpha").is_some());
+    }
+
+    #[test]
+    fn full_dep_tree_expands_each_package_once() {
+        // Diamond: a -> {b, c}, b -> d, c -> d
+        let graph = DependencyGraph::new(
+            vec![
+                pkg("a", &[("b", Level::Required), ("c", Level::Required)]),
+                pkg("b", &[("d", Level::Required)]),
+                pkg("c", &[("d", Level::Required)]),
+                pkg("d", &[]),
+            ],
+            Level::ALL.to_vec(),
+        );
+        let tree = graph.full_dep_tree("a").unwrap();
+        let under_b = tree.children.iter().find(|c| c.package == "b").unwrap();
+        let under_c = tree.children.iter().find(|c| c.package == "c").unwrap();
+        let d_via_b = under_b.children.iter().find(|c| c.package == "d").unwrap();
+        let d_via_c = under_c.children.iter().find(|c| c.package == "d").unwrap();
+        assert!(!d_via_b.is_cycle, "first expansion of d keeps its subtree");
+        assert!(d_via_c.is_cycle, "second reference to d is a leaf");
+        assert!(d_via_c.children.is_empty());
+    }
+
+    #[test]
+    fn self_dependency_terminates() {
+        let graph = DependencyGraph::new(
+            vec![pkg("a", &[("a", Level::Required)])],
+            Level::ALL.to_vec(),
+        );
+        let tree = graph.full_dep_tree("a").unwrap();
+        assert_eq!(tree.children.len(), 1);
+        assert!(tree.children[0].is_cycle);
+        assert!(tree.children[0].children.is_empty());
+    }
+
+    #[test]
+    fn deep_chain_terminates_at_max_depth() {
+        let n = 64;
+        let packages: Vec<Package> = (0..n)
+            .map(|i| Package {
+                name: format!("p{i:02}"),
+                version: None,
+                source: "t.xml".into(),
+                dependencies: if i + 1 < n {
+                    vec![Dependency {
+                        package: format!("p{:02}", i + 1),
+                        level: Level::Required,
+                        runtime: false,
+                        revision: None,
+                        version: None,
+                    }]
+                } else {
+                    Vec::new()
+                },
+            })
+            .collect();
+        let graph = DependencyGraph::new(packages, Level::ALL.to_vec());
+        let tree = graph.full_dep_tree("p00").unwrap();
+        // Walk the single chain down to its leaf.
+        let mut node: &DepNode = &tree;
+        let mut steps = 0;
+        while !node.children.is_empty() {
+            node = &node.children[0];
+            steps += 1;
+            assert!(steps < 1000, "tree did not terminate");
+        }
+        assert!(node.is_cycle, "chain must stop at the depth limit");
+    }
+
+    #[test]
+    fn dependents_are_sorted_and_level_filtered() {
+        let graph = DependencyGraph::new(
+            vec![
+                pkg("zulu", &[("core", Level::Required)]),
+                pkg("alpha", &[("core", Level::Optional)]),
+            ],
+            vec![Level::Required],
+        );
+        let dependents = graph.dependents_of("core");
+        assert_eq!(dependents.len(), 1);
+        assert_eq!(dependents[0].0, "zulu");
+        // Case-insensitive target lookup.
+        assert_eq!(graph.dependents_of("CORE").len(), 1);
+    }
+
+    #[test]
+    fn to_file_filters_levels_and_lists_unresolved() {
+        let graph = DependencyGraph::new(
+            vec![
+                pkg("a", &[("missing", Level::Required), ("b", Level::Optional)]),
+                pkg("b", &[]),
+            ],
+            vec![Level::Required],
+        );
+        let file = graph.to_file();
+        assert_eq!(file.package_count, 2);
+        assert_eq!(file.levels, vec![Level::Required]);
+        let a = file.packages.iter().find(|p| p.name == "a").unwrap();
+        assert_eq!(a.dependencies.len(), 1);
+        assert_eq!(a.dependencies[0].package, "missing");
+        // Only active levels count as unresolved: optional `b` is defined anyway.
+        assert_eq!(file.unresolved, vec!["missing"]);
+    }
+
+    #[test]
+    fn graph_file_serde_roundtrip() {
+        let graph = DependencyGraph::new(
+            vec![pkg("a", &[("b", Level::Required)]), pkg("b", &[])],
+            vec![Level::Required],
+        );
+        let file = graph.to_file();
+        let json = serde_json::to_string(&file).unwrap();
+        let back: GraphFile = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.package_count, 2);
+        assert_eq!(back.levels, vec![Level::Required]);
+        let a = back.packages.iter().find(|p| p.name == "a").unwrap();
+        assert_eq!(a.dependencies.len(), 1);
+    }
 }

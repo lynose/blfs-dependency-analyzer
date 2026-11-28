@@ -223,4 +223,96 @@ mod tests {
         assert!(mmd.contains("a ==>|\"required\"| b"));
         assert!(mmd.contains("a -.->|\"optional\"| c"));
     }
+
+    #[test]
+    fn cycle_nodes_are_marked() {
+        let graph = DependencyGraph::new(
+            vec![
+                pkg("a", &[("b", Level::Required)]),
+                pkg("b", &[("a", Level::Required)]),
+            ],
+            Level::ALL.to_vec(),
+        );
+        let tree = render_tree(graph.full_dep_tree("a").as_ref().unwrap());
+        assert!(tree.contains("(cycle)"), "got:\n{tree}");
+    }
+
+    #[test]
+    fn package_mermaid_labels_runtime_and_revision_edges() {
+        let b = Package {
+            name: "b".into(),
+            version: Some("1.0".into()),
+            source: "t.xml".into(),
+            dependencies: vec![Dependency {
+                package: "c".into(),
+                level: Level::Recommended,
+                runtime: true,
+                revision: Some("systemd".into()),
+                version: None,
+            }],
+        };
+        let c = pkg("c", &[]);
+        let graph = DependencyGraph::new(vec![b, c], Level::ALL.to_vec());
+        let mmd = render_package_mermaid(&graph, "b").unwrap();
+        assert!(
+            mmd.contains("b -->|\"recommended, runtime, systemd\"| c"),
+            "got:\n{mmd}"
+        );
+    }
+
+    #[test]
+    fn package_mermaid_is_none_for_unknown_package() {
+        let graph = DependencyGraph::new(vec![pkg("a", &[])], Level::ALL.to_vec());
+        assert!(render_package_mermaid(&graph, "zzz").is_none());
+    }
+
+    #[test]
+    fn node_ids_are_safe_identifiers() {
+        let graph = DependencyGraph::new(
+            vec![pkg("9lives", &[("a.b", Level::Required)]), pkg("a.b", &[])],
+            Level::ALL.to_vec(),
+        );
+        let mmd = render_full_mermaid(&graph);
+        assert!(mmd.contains("_9lives["), "got:\n{mmd}");
+        assert!(mmd.contains("a_b["), "got:\n{mmd}");
+    }
+
+    #[test]
+    fn full_mermaid_links_unresolved_targets_without_defining_them() {
+        let graph = DependencyGraph::new(
+            vec![pkg("a", &[("missing", Level::Required)])],
+            Level::ALL.to_vec(),
+        );
+        let mmd = render_full_mermaid(&graph);
+        assert!(mmd.contains("a ==>|\"required\"| missing"));
+        assert!(!mmd.contains("missing["), "got:\n{mmd}");
+    }
+
+    #[test]
+    fn diamond_emits_shared_node_once() {
+        let graph = DependencyGraph::new(
+            vec![
+                pkg("a", &[("b", Level::Required), ("c", Level::Required)]),
+                pkg("b", &[("d", Level::Required)]),
+                pkg("c", &[("d", Level::Required)]),
+                pkg("d", &[]),
+            ],
+            Level::ALL.to_vec(),
+        );
+        let mmd = render_package_mermaid(&graph, "a").unwrap();
+        assert_eq!(mmd.matches("d[\"d 1.0\"").count(), 1, "got:\n{mmd}");
+    }
+
+    #[test]
+    fn tree_root_without_version_is_bare() {
+        let plain = Package {
+            name: "a".into(),
+            version: None,
+            source: "t.xml".into(),
+            dependencies: Vec::new(),
+        };
+        let graph = DependencyGraph::new(vec![plain], Level::ALL.to_vec());
+        let tree = render_tree(graph.full_dep_tree("a").as_ref().unwrap());
+        assert_eq!(tree, "a\n");
+    }
 }

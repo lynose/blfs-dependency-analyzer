@@ -151,4 +151,49 @@ mod tests {
         let e = Entities::from_text(r#""<!ENTITY v "&unknown;.1""#);
         assert_eq!(e.resolved("v", 0).as_deref(), Some("&unknown;.1"));
     }
+
+    #[test]
+    fn version_of_unknown_entity_is_none() {
+        let e = Entities::from_text(r#""<!ENTITY a-version "1.0""#);
+        assert_eq!(e.version_of("a").as_deref(), Some("1.0"));
+        assert_eq!(e.version_of("b"), None);
+    }
+
+    #[test]
+    fn deeply_nested_references_resolve() {
+        let text = r#"
+            <!ENTITY a "1">
+            <!ENTITY b "&a;2">
+            <!ENTITY c-version "&b;3">
+        "#;
+        let e = Entities::from_text(text);
+        assert_eq!(e.version_of("c").as_deref(), Some("123"));
+    }
+
+    #[test]
+    fn self_reference_terminates() {
+        let e = Entities::from_text(r#""<!ENTITY loop-version "&loop-version;""#);
+        assert!(e.version_of("loop").is_some());
+    }
+
+    #[test]
+    fn load_book_reads_ent_files_recursively() {
+        let dir = std::env::temp_dir().join(format!("blfs-ent-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("sub")).unwrap();
+        fs::write(dir.join("a.ent"), r#"<!ENTITY alpha-version "1.0""#).unwrap();
+        fs::write(
+            dir.join("sub").join("b.ent"),
+            r#"<!ENTITY beta-version "2.0""#,
+        )
+        .unwrap();
+        fs::write(dir.join("ignored.txt"), "not an entity file").unwrap();
+
+        let e = Entities::load_book(&dir).unwrap();
+        let _ = fs::remove_dir_all(&dir);
+
+        assert_eq!(e.get("alpha-version"), Some("1.0"));
+        assert_eq!(e.get("beta-version"), Some("2.0"));
+        assert!(e.get("ignored").is_none());
+    }
 }

@@ -235,4 +235,92 @@ mod tests {
         assert_eq!(by_name("eta").level, Level::Optional);
         assert!(pkg.dependencies.iter().all(|d| d.package != "theta"));
     }
+
+    #[test]
+    fn duplicate_xrefs_are_captured_once() {
+        let xml = r#"<sect1 id="alpha">
+  <para role="required"><xref linkend="beta"/><xref linkend="beta"/></para>
+</sect1>"#;
+        let pkgs = parse_bytes(xml.as_bytes(), Path::new("t.xml")).unwrap();
+        assert_eq!(pkgs[0].dependencies.len(), 1);
+        assert_eq!(pkgs[0].dependencies[0].package, "beta");
+    }
+
+    #[test]
+    fn xref_without_linkend_is_ignored() {
+        let xml = r#"<sect1 id="alpha">
+  <para role="required"><xref linkend="beta"/><xref/></para>
+</sect1>"#;
+        let pkgs = parse_bytes(xml.as_bytes(), Path::new("t.xml")).unwrap();
+        assert_eq!(pkgs[0].dependencies.len(), 1);
+        assert_eq!(pkgs[0].dependencies[0].package, "beta");
+    }
+
+    #[test]
+    fn file_without_sect1_yields_no_packages() {
+        let pkgs = parse_bytes(
+            b"<book><chapter><title>t</title></chapter></book>",
+            Path::new("t.xml"),
+        )
+        .unwrap();
+        assert!(pkgs.is_empty());
+    }
+
+    #[test]
+    fn unbalanced_sect1_is_still_emitted() {
+        let xml = r#"<sect1 id="alpha"><para role="required"><xref linkend="beta"/></para>"#;
+        let pkgs = parse_bytes(xml.as_bytes(), Path::new("t.xml")).unwrap();
+        assert_eq!(pkgs.len(), 1);
+        assert_eq!(pkgs[0].name, "alpha");
+        assert_eq!(pkgs[0].dependencies.len(), 1);
+    }
+
+    #[test]
+    fn parse_file_missing_file_is_an_error() {
+        let result = parse_file(Path::new("/nonexistent/blfs-file.xml"));
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn parse_book_requires_existing_directory() {
+        let err = parse_book(Path::new("/nonexistent/blfs")).unwrap_err();
+        assert!(err.contains("book directory not found"));
+    }
+
+    #[test]
+    fn parse_book_resolves_versions_from_ent_files() {
+        let dir = std::env::temp_dir().join(format!("blfs-book-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("alpha.xml"),
+            r#"<sect1 id="alpha"><title>alpha</title>
+               <para role="required"><xref linkend="beta"/></para>
+             </sect1>"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.join("beta.xml"),
+            r#"<sect1 id="beta"><title>beta</title></sect1>"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.join("packages.ent"),
+            r#"<!ENTITY alpha-version "1.2">
+               <!ENTITY beta-minor "9">
+               <!ENTITY beta-version "&beta-minor;.4">"#,
+        )
+        .unwrap();
+
+        let pkgs = parse_book(&dir).unwrap();
+        let _ = fs::remove_dir_all(&dir);
+
+        let alpha = pkgs.iter().find(|p| p.name == "alpha").unwrap();
+        let beta = pkgs.iter().find(|p| p.name == "beta").unwrap();
+        assert_eq!(alpha.version.as_deref(), Some("1.2"));
+        assert_eq!(beta.version.as_deref(), Some("9.4"));
+        let dep = &alpha.dependencies[0];
+        assert_eq!(dep.package, "beta");
+        assert_eq!(dep.version.as_deref(), Some("9.4"));
+    }
 }

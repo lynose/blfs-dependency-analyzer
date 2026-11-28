@@ -211,3 +211,48 @@ fn write_text(out_dir: &PathBuf, file_name: &str, text: &str) -> Result<PathBuf,
     std::fs::write(&path, text).map_err(|e| format!("writing {path:?}: {e}"))?;
     Ok(path)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_levels_accepts_all_forms() {
+        assert_eq!(parse_levels("required").unwrap(), vec![Level::Required]);
+        assert_eq!(
+            parse_levels("required,recommended").unwrap(),
+            vec![Level::Required, Level::Recommended]
+        );
+        assert_eq!(
+            parse_levels("required recommended optional").unwrap(),
+            Level::ALL.to_vec()
+        );
+        // Input order is preserved.
+        assert_eq!(
+            parse_levels("optional required").unwrap(),
+            vec![Level::Optional, Level::Required]
+        );
+    }
+
+    #[test]
+    fn parse_levels_dedupes_and_ignores_empty_parts() {
+        assert_eq!(
+            parse_levels("required, required,,optional").unwrap(),
+            vec![Level::Required, Level::Optional]
+        );
+    }
+
+    #[test]
+    fn parse_levels_empty_falls_back_to_all() {
+        assert_eq!(parse_levels("   ").unwrap(), Level::ALL.to_vec());
+        assert_eq!(parse_levels("").unwrap(), Level::ALL.to_vec());
+    }
+
+    #[test]
+    fn parse_levels_rejects_unknown() {
+        let err = parse_levels("mandatory").unwrap_err();
+        assert!(err.contains("mandatory"));
+        let err = parse_levels("required, bogus").unwrap_err();
+        assert!(err.contains("bogus"));
+    }
+}
