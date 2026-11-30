@@ -55,6 +55,8 @@ src/
 ├── parser.rs   # DocBook XML → packages + dependencies (quick-xml)
 ├── graph.rs    # DependencyGraph: lookups, trees, JSON output
 ├── viz.rs      # ASCII tree + Mermaid renderers
+├── build.rs    # BuildPlan: dependency closure + installation steps
+├── render.rs   # Shell + JSON build-script renderers
 └── main.rs     # blfs-dep CLI (clap)
 examples/peek.rs # dev helper: quickly dump one package's section
 ```
@@ -67,7 +69,7 @@ All commands accept:
 | --- | --- | --- |
 | `--book <dir>` | Path to the BLFS book (DocBook XML) | `blfs-git` |
 | `-o, --out <dir>` | Directory generated files are written to | `output` |
-| `-l, --levels <list>` | Which dependency levels are active: any of `required`, `recommended`, `optional` (comma separated) | all three |
+| `-l, --levels <list>` | Which dependency levels are active: any of `required`, `recommended`, `optional` (comma separated) | `required,recommended` |
 
 ### `blfs-dep parse`
 
@@ -117,6 +119,50 @@ Write the Mermaid visualization of the **entire** book's dependency graph
 to `output/graph.mmd` (arrow styles: `==>` required, `-->` recommended,
 `-.->` optional). Use together with `parse` for the JSON data.
 
+### `blfs-dep gen <package>`
+
+Generate a build script for one package **and its full build-time dependency
+closure**, in dependency order (the target last), from the book's
+`<sect2 role="installation">` sections:
+
+- `build-<package>.sh` — a `bash` script (mode `755`), one block per package,
+  ready to run inside a chroot / LFS toolchain
+- `build-<package>.json` — the same plan as structured data (levels, steps,
+  per-package flags)
+
+| Flag | Meaning | Default |
+| --- | --- | --- |
+| `--revision <sysv\|systemd>` | Which `<screen revision="...">` variant to use; screens without a revision are always kept | `systemd` |
+| `--single` | Only the target package, no dependency closure | off |
+
+Behaviour details:
+
+- **Levels**: a dependency enters the closure only if it is *active* under
+  `-l/--levels` (default `required,recommended`) and not `runtime`.
+- **Assumed present**: LFS base packages that are dependencies but not defined
+  in the book (e.g. `binutils`, `gcc`) are listed as a comment block at the top
+  of the script — they are not rebuilt.
+- **Root steps**: commands from `<screen role="root">` are emitted as-is (a
+  chroot is already root); the header defines `SUDO="${SUDO:-}"` so the book's
+  `sudo`-prefixed commands still work in a non-root shell.
+- **Manual steps**: steps containing unresolved placeholders (`<replaceable>`
+  text, unknown entities) are written as comments plus an `echo` reminder,
+  since they can't be executed verbatim.
+
+> **Note**: the generated scripts are *output only* — this tool never executes
+> them. Run them yourself inside your chroot/sandbox, e.g.
+> `bash -n output/build-xorg-server.sh` to just parse-check them locally.
+
+```sh
+blfs-dep gen xorg-server
+# wrote output/build-xorg-server.sh (12 packages in build order, revision: systemd)
+# wrote output/build-xorg-server.json
+# note: assuming already installed: binutils, gcc, glibc, …
+
+blfs-dep gen xorg-server --revision sysv
+blfs-dep gen xorg-server --single
+```
+
 ## Output files
 
 All generated files are written to the `-o/--out` directory (default `output/`,
@@ -130,6 +176,8 @@ created if missing):
 | `<package>.tree.json` | `tree` | Nested JSON dependency tree |
 | `<package>.mmd` | `tree` | Mermaid flowchart of one package's subtree |
 | `graph.mmd` | `graph` | Mermaid flowchart of the whole book |
+| `build-<package>.sh` | `gen` | Build script (shell) for the package closure |
+| `build-<package>.json` | `gen` | Build plan (JSON) for the package closure |
 
 The JSON files are plain, stable data (lowercase level names, `null`/absent
 fields for missing values) — easy to consume with `jq`, Python, or your own
@@ -186,7 +234,7 @@ graph.write_json(std::path::Path::new("output"))?;
 ## Development
 
 ```sh
-cargo test                 # 43 unit tests (models, entities, parser, graph, viz, CLI)
+cargo test                 # 62 tests (models, entities, parser, graph, viz, build, render, CLI)
 cargo clippy --all-targets # lint
 ```
 

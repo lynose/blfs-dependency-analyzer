@@ -2,9 +2,10 @@ use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
 
+use blfs_dependency_analyzer::build::BuildPlan;
 use blfs_dependency_analyzer::graph::DependencyGraph;
 use blfs_dependency_analyzer::models::Level;
-use blfs_dependency_analyzer::{parser, viz};
+use blfs_dependency_analyzer::{parser, render, viz};
 
 #[derive(Parser)]
 #[command(
@@ -26,7 +27,7 @@ struct Cli {
         short = 'l',
         long,
         global = true,
-        default_value = "required,recommended,optional"
+        default_value = "required,recommended"
     )]
     levels: String,
 
@@ -50,6 +51,17 @@ enum Cmd {
     },
     /// Write the full dependency graph visualization (Mermaid)
     Graph,
+    /// Generate a build script (+ JSON plan) for one package and its dependencies
+    Gen {
+        /// Package name (e.g. xorg-server)
+        package: String,
+        /// Revision variant to build: sysv or systemd
+        #[arg(long, default_value = "systemd")]
+        revision: String,
+        /// Only the target package (no dependency closure)
+        #[arg(long)]
+        single: bool,
+    },
 }
 
 fn main() {
@@ -150,6 +162,63 @@ fn run(cli: &Cli) -> Result<(), String> {
                 path.display(),
                 graph.len()
             );
+        }
+        Cmd::Gen {
+            package,
+            revision,
+            single,
+        } => {
+            let pkg = graph
+                .get_package(package)
+                .ok_or_else(|| format_unknown_package(&graph, package))?;
+            let revision = revision.to_lowercase();
+            if revision != "sysv" && revision != "systemd" {
+                return Err(format!(
+                    "unknown revision '{revision}' (expected: sysv, systemd)"
+                ));
+            }
+            let order = if *single {
+                vec![pkg.name.clone()]
+            } else {
+                graph.topological_order(&pkg.name).unwrap_or_default()
+            };
+            let plan = BuildPlan::build_from_order(&graph, &pkg.name, &revision, order)?;
+
+            let sh = render::render_shell(&plan);
+            let sh_path = write_text(&out_dir, &format!("build-{}.sh", pkg.name), &sh)?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&sh_path, std::fs::Permissions::from_mode(0o755))
+                    .map_err(|e| format!("chmod {sh_path:?}: {e}"))?;
+            }
+            let json_path = write_json(&out_dir, &format!("build-{}.json", pkg.name), &plan)?;
+
+            println!(
+                "wrote {} ({} packages in build order, revision: {})",
+                sh_path.display(),
+                plan.packages.len(),
+                revision
+            );
+            println!("wrote {}", json_path.display());
+            if !plan.assumed_present.is_empty() {
+                println!(
+                    "note: assuming already installed: {}",
+                    plan.assumed_present.join(", ")
+                );
+            }
+            let manual: Vec<&str> = plan
+                .packages
+                .iter()
+                .filter(|p| p.manual)
+                .map(|p| p.name.as_str())
+                .collect();
+            if !manual.is_empty() {
+                println!(
+                    "note: build manually (no steps in book): {}",
+                    manual.join(", ")
+                );
+            }
         }
     }
 

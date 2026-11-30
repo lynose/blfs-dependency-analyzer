@@ -27,12 +27,13 @@ pub struct GraphFile {
 }
 
 impl DependencyGraph {
-    /// Build a graph from parsed packages, deduplicated by name.
+    /// Build a graph from parsed packages, deduplicated by name
+    /// (case-insensitively, so `libXau` and `libxau` collapse to one).
     /// `levels` controls which dependency edges are considered active.
     pub fn new(packages: Vec<Package>, levels: Vec<Level>) -> Self {
         let mut map = BTreeMap::new();
         for pkg in packages {
-            map.entry(pkg.name.clone()).or_insert(pkg);
+            map.entry(pkg.name.to_lowercase()).or_insert(pkg);
         }
         let levels = if levels.is_empty() {
             Level::ALL.to_vec()
@@ -88,7 +89,7 @@ impl DependencyGraph {
         let mut out = Vec::new();
         for pkg in self.packages.values() {
             for dep in &pkg.dependencies {
-                if dep.package == name && self.levels.contains(&dep.level) {
+                if dep.package.to_lowercase() == name && self.levels.contains(&dep.level) {
                     out.push((pkg.name.clone(), dep.clone()));
                 }
             }
@@ -154,12 +155,54 @@ impl DependencyGraph {
         let mut set: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
         for pkg in self.packages.values() {
             for dep in &pkg.dependencies {
-                if self.levels.contains(&dep.level) && !self.packages.contains_key(&dep.package) {
+                if self.levels.contains(&dep.level)
+                    && !self.packages.contains_key(&dep.package.to_lowercase())
+                {
                     set.insert(dep.package.clone());
                 }
             }
         }
         set.into_iter().collect()
+    }
+
+    /// Build order for `name` and its active build-time dependencies:
+    /// dependencies first, `name` last. Cycles are broken (a package is
+    /// emitted once); dependencies that are not defined in the book are
+    /// skipped (the caller may treat them as assumed present).
+    pub fn topological_order(&self, name: &str) -> Option<Vec<String>> {
+        let mut order: Vec<String> = Vec::new();
+        let mut visited: BTreeSet<String> = BTreeSet::new();
+        let mut on_stack: BTreeSet<String> = BTreeSet::new();
+        let target = self.get_package(name)?.name.clone();
+        self.visit_order(&target, &mut visited, &mut on_stack, &mut order);
+        Some(order)
+    }
+
+    fn visit_order(
+        &self,
+        name: &str,
+        visited: &mut BTreeSet<String>,
+        on_stack: &mut BTreeSet<String>,
+        order: &mut Vec<String>,
+    ) {
+        if !visited.insert(name.to_lowercase()) || on_stack.contains(&name.to_lowercase()) {
+            return;
+        }
+        on_stack.insert(name.to_lowercase());
+        let mut deps = self.get_deps_by_package_name(name);
+        deps.sort_by(|a, b| a.package.cmp(&b.package));
+        for dep in deps {
+            if dep.runtime {
+                // Runtime-only dependencies are not needed for the build.
+                continue;
+            }
+            if self.get_package(&dep.package).is_none() {
+                continue; // Not in the book; assumed present.
+            }
+            self.visit_order(&dep.package, visited, on_stack, order);
+        }
+        on_stack.remove(&name.to_lowercase());
+        order.push(name.to_string());
     }
 
     pub fn to_file(&self) -> GraphFile {
@@ -207,6 +250,7 @@ mod tests {
                     version: None,
                 })
                 .collect(),
+            installation: Vec::new(),
         }
     }
 
@@ -275,6 +319,44 @@ mod tests {
     }
 
     #[test]
+    fn mixed_case_names_are_found_everywhere() {
+        // Regression: map keys and lookups must agree on casing, or
+        // packages like `libXau` become invisible (deps dropped, edges lost).
+        let graph = DependencyGraph::new(
+            vec![
+                pkg("libxcb", &[("libXau", Level::Required)]),
+                pkg("libXau", &[("libXdmcp", Level::Required)]),
+                pkg("libXdmcp", &[]),
+            ],
+            Level::ALL.to_vec(),
+        );
+
+        assert!(graph.get_package("libxau").is_some());
+        assert!(graph.get_package("LIBXAU").is_some());
+        assert_eq!(
+            graph.get_deps_by_package_name("libxcb")[0].package,
+            "libXau"
+        );
+        assert_eq!(
+            graph
+                .dependents_of("libxau")
+                .into_iter()
+                .map(|(n, _)| n)
+                .collect::<Vec<_>>(),
+            vec!["libxcb"]
+        );
+        assert!(
+            !graph
+                .unresolved_dependencies()
+                .iter()
+                .any(|u| u.eq_ignore_ascii_case("libXau"))
+        );
+
+        let order = graph.topological_order("libxcb").unwrap();
+        assert_eq!(order, vec!["libXdmcp", "libXau", "libxcb"]);
+    }
+
+    #[test]
     fn full_dep_tree_expands_each_package_once() {
         // Diamond: a -> {b, c}, b -> d, c -> d
         let graph = DependencyGraph::new(
@@ -294,6 +376,47 @@ mod tests {
         assert!(!d_via_b.is_cycle, "first expansion of d keeps its subtree");
         assert!(d_via_c.is_cycle, "second reference to d is a leaf");
         assert!(d_via_c.children.is_empty());
+    }
+
+    #[test]
+    fn topological_order_puts_dependencies_first_and_target_last() {
+        // Diamond: a -> {b, c}, b -> d, c -> d
+        let graph = DependencyGraph::new(
+            vec![
+                pkg("a", &[("b", Level::Required), ("c", Level::Required)]),
+                pkg("b", &[("d", Level::Required)]),
+                pkg("c", &[("d", Level::Required)]),
+                pkg("d", &[]),
+            ],
+            Level::ALL.to_vec(),
+        );
+        let order = graph.topological_order("a").unwrap();
+        assert_eq!(order.last().unwrap(), "a");
+        assert_eq!(order.len(), 4, "d must appear exactly once: {order:?}");
+        let target_pos = order.iter().position(|n| n == "a").unwrap();
+        for dep in ["b", "c", "d"] {
+            assert!(order.iter().position(|n| n == dep).unwrap() < target_pos);
+        }
+    }
+
+    #[test]
+    fn topological_order_breaks_cycles_and_skips_unknown() {
+        let mut a = pkg("a", &[("b", Level::Required)]);
+        a.dependencies.push(Dependency {
+            package: "external".into(),
+            level: Level::Required,
+            runtime: false,
+            revision: None,
+            version: None,
+        });
+        let graph = DependencyGraph::new(
+            vec![a, pkg("b", &[("a", Level::Required)])],
+            Level::ALL.to_vec(),
+        );
+        let order = graph.topological_order("a").unwrap();
+        assert!(order.iter().any(|n| n == "a") && order.iter().any(|n| n == "b"));
+        assert!(!order.iter().any(|n| n == "external"));
+        assert!(graph.topological_order("zzz").is_none());
     }
 
     #[test]
@@ -327,6 +450,7 @@ mod tests {
                 } else {
                     Vec::new()
                 },
+                installation: Vec::new(),
             })
             .collect();
         let graph = DependencyGraph::new(packages, Level::ALL.to_vec());

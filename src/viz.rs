@@ -190,6 +190,7 @@ mod tests {
                     version: None,
                 })
                 .collect(),
+            installation: Vec::new(),
         }
     }
 
@@ -250,6 +251,7 @@ mod tests {
                 revision: Some("systemd".into()),
                 version: None,
             }],
+            installation: Vec::new(),
         };
         let c = pkg("c", &[]);
         let graph = DependencyGraph::new(vec![b, c], Level::ALL.to_vec());
@@ -310,6 +312,7 @@ mod tests {
             version: None,
             source: "t.xml".into(),
             dependencies: Vec::new(),
+            installation: Vec::new(),
         };
         let graph = DependencyGraph::new(vec![plain], Level::ALL.to_vec());
         let tree = render_tree(graph.full_dep_tree("a").as_ref().unwrap());

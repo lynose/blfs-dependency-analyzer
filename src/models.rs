@@ -52,6 +52,81 @@ pub struct Dependency {
     pub version: Option<String>,
 }
 
+/// User vs. root context of an installation step.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    /// Runs as the build user.
+    #[default]
+    User,
+    /// Runs as root.
+    Root,
+}
+
+impl Role {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::User => "user",
+            Self::Root => "root",
+        }
+    }
+}
+
+/// Kind of installation step, from the `<screen>` `remap` attribute.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum StepKind {
+    /// Preliminary work (patching, sed fixes).
+    Pre,
+    /// The main configure/build invocation (no `remap` attribute).
+    Build,
+    /// Test commands.
+    Test,
+    /// Documentation installation.
+    Doc,
+}
+
+impl StepKind {
+    pub fn from_remap(remap: Option<&str>) -> Self {
+        match remap {
+            Some("pre") => Self::Pre,
+            Some("test") => Self::Test,
+            Some("doc") => Self::Doc,
+            _ => Self::Build,
+        }
+    }
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Pre => "pre",
+            Self::Build => "build",
+            Self::Test => "test",
+            Self::Doc => "doc",
+        }
+    }
+}
+
+/// One installation command of a package, captured from
+/// `<sect2 role="installation"><screen ...><userinput>...`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BuildStep {
+    /// Revision scope of the `<screen>`; `None` = all revisions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<String>,
+    /// User or root context (`role="root"` on the `<screen>`).
+    #[serde(default)]
+    pub role: Role,
+    /// Step kind from the `remap` attribute (absent = `build`).
+    pub kind: StepKind,
+    /// The command text (multi-line, entities already resolved).
+    pub command: String,
+    /// `true` when the step contains a book placeholder (`<replaceable>`,
+    /// e.g. `<username>`): it cannot be executed as-is and must be run
+    /// manually after substituting a real value.
+    #[serde(default)]
+    pub manual: bool,
+}
+
 /// A package section of the book with its declared dependencies.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Package {
@@ -63,6 +138,9 @@ pub struct Package {
     /// Relative path of the source XML file.
     pub source: String,
     pub dependencies: Vec<Dependency>,
+    /// Installation commands from `<sect2 role="installation">`, in order.
+    #[serde(default)]
+    pub installation: Vec<BuildStep>,
 }
 
 /// A node of a dependency tree (root = the queried package).
@@ -140,6 +218,16 @@ mod tests {
         let json = serde_json::to_string(&dep).unwrap();
         assert!(!json.contains("revision"));
         assert!(!json.contains("version"));
+    }
+
+    #[test]
+    fn step_kind_roundtrip_and_parse() {
+        assert_eq!(StepKind::from_remap(None), StepKind::Build);
+        assert_eq!(StepKind::from_remap(Some("pre")), StepKind::Pre);
+        assert_eq!(StepKind::from_remap(Some("test")), StepKind::Test);
+        assert_eq!(StepKind::from_remap(Some("doc")), StepKind::Doc);
+        assert_eq!(Role::User.as_str(), "user");
+        assert_eq!(Role::Root.as_str(), "root");
     }
 
     #[test]

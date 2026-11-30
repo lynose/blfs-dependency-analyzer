@@ -79,6 +79,38 @@ impl Entities {
         self.resolved(&format!("{pkg}-version"), 0)
     }
 
+    /// Expand every `entity` reference in `text` (e.g. a build command).
+    /// Unknown references are kept as-is.
+    pub fn resolve_text(&self, text: &str) -> String {
+        let re = entity_ref_re();
+        let mut out = String::with_capacity(text.len());
+        let mut last = 0;
+        for caps in re.captures_iter(text) {
+            let Some(m) = caps.get(0) else {
+                continue;
+            };
+            out.push_str(&text[last..m.start()]);
+            match self.map.get(&caps[1]) {
+                Some(inner) => {
+                    out.push_str(&self.resolved(&caps[1], 0).unwrap_or_else(|| inner.clone()))
+                }
+                // Unknown reference: keep the token as-is.
+                None => out.push_str(m.as_str()),
+            }
+            last = m.end();
+        }
+        out.push_str(&text[last..]);
+        out
+    }
+
+    /// `true` when `text` still contains `entity` references that this
+    /// table cannot resolve (e.g. a command is not runnable as-is).
+    pub fn has_unresolved(&self, text: &str) -> bool {
+        entity_ref_re()
+            .captures(text)
+            .is_some_and(|caps| !self.map.contains_key(&caps[1]))
+    }
+
     pub fn len(&self) -> usize {
         self.map.len()
     }
@@ -174,6 +206,26 @@ mod tests {
     fn self_reference_terminates() {
         let e = Entities::from_text(r#""<!ENTITY loop-version "&loop-version;""#);
         assert!(e.version_of("loop").is_some());
+    }
+
+    #[test]
+    fn resolve_text_expands_all_references() {
+        let e = Entities::from_text(r#""<!ENTITY a "1"><!ENTITY b "&a;2""#);
+        assert_eq!(
+            e.resolve_text("install -D /usr/include/a-&a; b-&b;"),
+            "install -D /usr/include/a-1 b-12"
+        );
+        // Unknown references survive; text without references is unchanged.
+        assert_eq!(e.resolve_text("echo &nope; x"), "echo &nope; x");
+        assert_eq!(e.resolve_text("plain text"), "plain text");
+    }
+
+    #[test]
+    fn has_unresolved_detects_unknown_references() {
+        let e = Entities::from_text(r#""<!ENTITY a "1""#);
+        assert!(!e.has_unresolved("echo &a;"));
+        assert!(!e.has_unresolved("plain text"));
+        assert!(e.has_unresolved("echo &unknown-thing;"));
     }
 
     #[test]
