@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 
 use crate::graph::DependencyGraph;
-use crate::models::{BuildStep, Level};
+use crate::models::{BuildStep, Download, Level};
 
 /// One package of a build plan: its installation steps for the requested
 /// revision, in execution order.
@@ -18,6 +18,43 @@ pub struct PackageBuild {
     /// (e.g. an LFS-level package): it must be built by hand.
     #[serde(default)]
     pub manual: bool,
+    /// Where to fetch and verify the source archive (if the book defines one).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub download: Option<Download>,
+    /// Build-time dependencies that are part of this closure (by name). The
+    /// parallel orchestrator uses this to know when the package is ready.
+    #[serde(default)]
+    pub deps: Vec<String>,
+}
+
+/// Generator options for a build plan (also baked into the emitted scripts).
+#[derive(Debug, Clone)]
+pub struct GenOptions {
+    /// Revision variant the steps were filtered for (`sysv` / `systemd`).
+    pub revision: String,
+    /// Directory the source archives are downloaded to.
+    pub sources_dir: String,
+    /// Directory the archives are extracted and built in.
+    pub build_dir: String,
+    /// Verify downloaded archives against their MD5 (default `true`).
+    pub checksums_enabled: bool,
+    /// Skip packages that are already recorded in the build history (default `true`).
+    pub history_check_enabled: bool,
+    /// Extra build jobs over the core count, in percent (default 20).
+    pub overcommit_pct: u32,
+}
+
+impl Default for GenOptions {
+    fn default() -> Self {
+        Self {
+            revision: "systemd".into(),
+            sources_dir: "/sources".into(),
+            build_dir: "/build".into(),
+            checksums_enabled: true,
+            history_check_enabled: true,
+            overcommit_pct: 20,
+        }
+    }
 }
 
 /// The build plan: the source of truth that the renderers project into
@@ -35,16 +72,44 @@ pub struct BuildPlan {
     /// Active build-time dependencies that are not defined in the book and
     /// are therefore assumed to be already installed (LFS base packages).
     pub assumed_present: Vec<String>,
+    /// Directory source archives are downloaded to.
+    #[serde(default = "default_sources_dir")]
+    pub sources_dir: String,
+    /// Directory archives are extracted and built in.
+    #[serde(default = "default_build_dir")]
+    pub build_dir: String,
+    /// Whether the scripts verify archives against their MD5 checksum.
+    #[serde(default = "default_true")]
+    pub checksums_enabled: bool,
+    /// Whether the scripts skip packages already in the build history.
+    #[serde(default = "default_true")]
+    pub history_check_enabled: bool,
+    /// Overcommit of build jobs over the core count, in percent.
+    #[serde(default = "default_overcommit")]
+    pub overcommit_pct: u32,
+}
+
+fn default_sources_dir() -> String {
+    "/sources".into()
+}
+fn default_build_dir() -> String {
+    "/build".into()
+}
+fn default_true() -> bool {
+    true
+}
+fn default_overcommit() -> u32 {
+    20
 }
 
 impl BuildPlan {
     /// Build the plan for `target` plus its full build-time dependency
     /// closure, in topological order (target last).
-    pub fn build(graph: &DependencyGraph, target: &str, revision: &str) -> Result<Self, String> {
+    pub fn build(graph: &DependencyGraph, target: &str, opts: &GenOptions) -> Result<Self, String> {
         let order = graph
             .topological_order(target)
             .ok_or_else(|| format!("package '{target}' not found in the book"))?;
-        Self::build_from_order(graph, target, revision, order)
+        Self::build_from_order(graph, target, opts, order)
     }
 
     /// Build a plan from an explicit package order (e.g. just the target
@@ -52,15 +117,15 @@ impl BuildPlan {
     pub fn build_from_order(
         graph: &DependencyGraph,
         target: &str,
-        revision: &str,
+        opts: &GenOptions,
         order: Vec<String>,
     ) -> Result<Self, String> {
         let target_name = graph
             .get_package(target)
-            .ok_or_else(|| format!("package '{target}' not found in the book"))?
-            .name
-            .clone();
+            .ok_or_else(|| format!("package '{target}' not found in the book"))?;
+        let target_name = target_name.name.clone();
 
+        let order_set: BTreeSet<&str> = order.iter().map(String::as_str).collect();
         let mut assumed: BTreeSet<String> = BTreeSet::new();
         let mut packages: Vec<PackageBuild> = Vec::new();
         for name in &order {
@@ -70,16 +135,19 @@ impl BuildPlan {
             let steps: Vec<BuildStep> = pkg
                 .installation
                 .iter()
-                .filter(|s| matches_revision(s.revision.as_deref(), revision))
+                .filter(|s| matches_revision(s.revision.as_deref(), &opts.revision))
                 .cloned()
                 .collect();
             let manual = steps.is_empty();
+            let mut deps: Vec<String> = Vec::new();
             for dep in graph.get_deps_by_package_name(&pkg.name) {
                 if dep.runtime {
                     continue;
                 }
                 if graph.get_package(&dep.package).is_none() {
                     assumed.insert(dep.package.clone());
+                } else if order_set.contains(dep.package.as_str()) {
+                    deps.push(dep.package.clone());
                 }
             }
             packages.push(PackageBuild {
@@ -87,15 +155,22 @@ impl BuildPlan {
                 version: pkg.version.clone(),
                 steps,
                 manual,
+                download: pkg.download.clone(),
+                deps,
             });
         }
 
         Ok(BuildPlan {
             target: target_name,
-            revision: revision.to_string(),
+            revision: opts.revision.clone(),
             levels: graph.levels().to_vec(),
             packages,
             assumed_present: assumed.into_iter().collect(),
+            sources_dir: opts.sources_dir.clone(),
+            build_dir: opts.build_dir.clone(),
+            checksums_enabled: opts.checksums_enabled,
+            history_check_enabled: opts.history_check_enabled,
+            overcommit_pct: opts.overcommit_pct,
         })
     }
 }
@@ -126,6 +201,7 @@ mod tests {
                 })
                 .collect(),
             installation: steps,
+            download: None,
         }
     }
 
@@ -136,6 +212,13 @@ mod tests {
             kind: StepKind::Build,
             command: command.into(),
             manual: false,
+        }
+    }
+
+    fn opts(revision: &str) -> GenOptions {
+        GenOptions {
+            revision: revision.into(),
+            ..GenOptions::default()
         }
     }
 
@@ -157,7 +240,7 @@ mod tests {
             ],
             Level::ALL.to_vec(),
         );
-        let plan = BuildPlan::build(&graph, "top", "systemd").unwrap();
+        let plan = BuildPlan::build(&graph, "top", &opts("systemd")).unwrap();
         assert_eq!(
             plan.packages
                 .iter()
@@ -183,7 +266,7 @@ mod tests {
             )],
             Level::ALL.to_vec(),
         );
-        let plan = BuildPlan::build(&graph, "a", "systemd").unwrap();
+        let plan = BuildPlan::build(&graph, "a", &opts("systemd")).unwrap();
         let cmds: Vec<_> = plan.packages[0]
             .steps
             .iter()
@@ -191,7 +274,7 @@ mod tests {
             .collect();
         assert_eq!(cmds, vec!["systemd-cmd", "common-cmd"]);
 
-        let plan = BuildPlan::build(&graph, "a", "sysv").unwrap();
+        let plan = BuildPlan::build(&graph, "a", &opts("sysv")).unwrap();
         let cmds: Vec<_> = plan.packages[0]
             .steps
             .iter()
@@ -213,7 +296,7 @@ mod tests {
             ],
             Level::ALL.to_vec(),
         );
-        let plan = BuildPlan::build(&graph, "top", "systemd").unwrap();
+        let plan = BuildPlan::build(&graph, "top", &opts("systemd")).unwrap();
         let base = plan.packages.iter().find(|p| p.name == "base").unwrap();
         assert!(base.manual);
         assert!(base.steps.is_empty());
@@ -228,7 +311,7 @@ mod tests {
     }
 
     #[test]
-    fn book_external_dependencies_are_assumed_present() {
+    fn book_external_dependencies_are_assumed_present_and_deps_recorded() {
         let graph = DependencyGraph::new(
             vec![
                 pkg(
@@ -240,8 +323,11 @@ mod tests {
             ],
             Level::ALL.to_vec(),
         );
-        let plan = BuildPlan::build(&graph, "top", "systemd").unwrap();
+        let plan = BuildPlan::build(&graph, "top", &opts("systemd")).unwrap();
         assert_eq!(plan.assumed_present, vec!["glibc"]);
+        // The in-closure build-time dep is recorded for the scheduler.
+        let top = plan.packages.iter().find(|p| p.name == "top").unwrap();
+        assert_eq!(top.deps, vec!["base"]);
     }
 
     #[test]
@@ -253,7 +339,8 @@ mod tests {
             ],
             Level::ALL.to_vec(),
         );
-        let plan = BuildPlan::build_from_order(&graph, "top", "sysv", vec!["top".into()]).unwrap();
+        let plan =
+            BuildPlan::build_from_order(&graph, "top", &opts("sysv"), vec!["top".into()]).unwrap();
         assert_eq!(plan.packages.len(), 1);
         assert_eq!(plan.packages[0].name, "top");
         assert_eq!(plan.target, "top");
@@ -262,7 +349,29 @@ mod tests {
     #[test]
     fn unknown_target_is_an_error() {
         let graph = DependencyGraph::new(vec![pkg("a", &[], vec![])], Level::ALL.to_vec());
-        assert!(BuildPlan::build(&graph, "zzz", "systemd").is_err());
+        assert!(BuildPlan::build(&graph, "zzz", &opts("systemd")).is_err());
+    }
+
+    #[test]
+    fn plan_carries_generator_options() {
+        let graph = DependencyGraph::new(
+            vec![pkg("a", &[], vec![step(None, "make")])],
+            Level::ALL.to_vec(),
+        );
+        let opts = GenOptions {
+            revision: "sysv".into(),
+            sources_dir: "/data/sources".into(),
+            build_dir: "/data/build".into(),
+            checksums_enabled: false,
+            history_check_enabled: false,
+            overcommit_pct: 50,
+        };
+        let plan = BuildPlan::build(&graph, "a", &opts).unwrap();
+        assert_eq!(plan.sources_dir, "/data/sources");
+        assert_eq!(plan.build_dir, "/data/build");
+        assert!(!plan.checksums_enabled);
+        assert!(!plan.history_check_enabled);
+        assert_eq!(plan.overcommit_pct, 50);
     }
 
     #[test]
@@ -271,11 +380,24 @@ mod tests {
             vec![pkg("a", &[], vec![step(None, "make")])],
             Level::ALL.to_vec(),
         );
-        let plan = BuildPlan::build(&graph, "a", "systemd").unwrap();
+        let plan = BuildPlan::build(&graph, "a", &opts("systemd")).unwrap();
         let json = serde_json::to_string(&plan).unwrap();
         let back: BuildPlan = serde_json::from_str(&json).unwrap();
         assert_eq!(back.target, "a");
         assert_eq!(back.revision, "systemd");
         assert_eq!(back.packages[0].steps.len(), 1);
+    }
+
+    #[test]
+    fn plan_deserializes_with_option_defaults() {
+        let back: BuildPlan = serde_json::from_str(
+            r#"{"target":"a","revision":"sysv","levels":["required"],"packages":[],"assumed_present":[]}"#,
+        )
+        .unwrap();
+        assert_eq!(back.sources_dir, "/sources");
+        assert_eq!(back.build_dir, "/build");
+        assert!(back.checksums_enabled);
+        assert!(back.history_check_enabled);
+        assert_eq!(back.overcommit_pct, 20);
     }
 }

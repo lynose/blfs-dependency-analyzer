@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
 
-use blfs_dependency_analyzer::build::BuildPlan;
+use blfs_dependency_analyzer::build::{BuildPlan, GenOptions};
 use blfs_dependency_analyzer::graph::DependencyGraph;
 use blfs_dependency_analyzer::models::Level;
 use blfs_dependency_analyzer::{parser, render, viz};
@@ -51,7 +51,8 @@ enum Cmd {
     },
     /// Write the full dependency graph visualization (Mermaid)
     Graph,
-    /// Generate a build script (+ JSON plan) for one package and its dependencies
+    /// Generate per-package build scripts + a parallel orchestrator for one
+    /// package and its dependencies
     Gen {
         /// Package name (e.g. xorg-server)
         package: String,
@@ -61,6 +62,21 @@ enum Cmd {
         /// Only the target package (no dependency closure)
         #[arg(long)]
         single: bool,
+        /// Directory source archives are downloaded to
+        #[arg(long, default_value = "/sources")]
+        sources_dir: String,
+        /// Directory archives are extracted and built in
+        #[arg(long, default_value = "/build")]
+        build_dir: String,
+        /// Disable MD5 verification of downloaded archives
+        #[arg(long)]
+        no_checksums: bool,
+        /// Disable the build-history skip check
+        #[arg(long)]
+        no_history_check: bool,
+        /// Extra build jobs over the core count, in percent
+        #[arg(long, default_value = "20")]
+        overcommit: u32,
     },
 }
 
@@ -167,6 +183,11 @@ fn run(cli: &Cli) -> Result<(), String> {
             package,
             revision,
             single,
+            sources_dir,
+            build_dir,
+            no_checksums,
+            no_history_check,
+            overcommit,
         } => {
             let pkg = graph
                 .get_package(package)
@@ -182,25 +203,53 @@ fn run(cli: &Cli) -> Result<(), String> {
             } else {
                 graph.topological_order(&pkg.name).unwrap_or_default()
             };
-            let plan = BuildPlan::build_from_order(&graph, &pkg.name, &revision, order)?;
+            let opts = GenOptions {
+                revision: revision.clone(),
+                sources_dir: sources_dir.clone(),
+                build_dir: build_dir.clone(),
+                checksums_enabled: !no_checksums,
+                history_check_enabled: !no_history_check,
+                overcommit_pct: *overcommit,
+            };
+            let plan = BuildPlan::build_from_order(&graph, &pkg.name, &opts, order)?;
 
-            let sh = render::render_shell(&plan);
-            let sh_path = write_text(&out_dir, &format!("build-{}.sh", pkg.name), &sh)?;
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                std::fs::set_permissions(&sh_path, std::fs::Permissions::from_mode(0o755))
-                    .map_err(|e| format!("chmod {sh_path:?}: {e}"))?;
+            // One folder per (target, revision) so variants don't collide.
+            let dir_name = format!("build-{}-{}", pkg.name, revision);
+            let dir = out_dir.join(dir_name);
+            std::fs::create_dir_all(&dir)
+                .map_err(|e| format!("creating {}: {e}", dir.display()))?;
+
+            // Per-package scripts, named in build order (dependencies first).
+            for (i, pb) in plan.packages.iter().enumerate() {
+                let script_name = format!("{:02}-{}.sh", i + 1, pb.name);
+                let path = dir.join(&script_name);
+                let sh = render::render_package_shell(&plan, pb);
+                std::fs::write(&path, sh).map_err(|e| format!("writing {path:?}: {e}"))?;
+                chmod_exec(&path)?;
             }
-            let json_path = write_json(&out_dir, &format!("build-{}.json", pkg.name), &plan)?;
+
+            let manifest = dir.join("manifest.txt");
+            std::fs::write(&manifest, render::render_manifest(&plan))
+                .map_err(|e| format!("writing {manifest:?}: {e}"))?;
+
+            let orchestrator = dir.join("build.sh");
+            std::fs::write(&orchestrator, render::render_orchestrator(&plan))
+                .map_err(|e| format!("writing {orchestrator:?}: {e}"))?;
+            chmod_exec(&orchestrator)?;
+
+            let json_path = write_json(&dir, "plan.json", &plan)?;
 
             println!(
                 "wrote {} ({} packages in build order, revision: {})",
-                sh_path.display(),
+                dir.display(),
                 plan.packages.len(),
                 revision
             );
-            println!("wrote {}", json_path.display());
+            println!(
+                "  {} scripts, manifest.txt, build.sh, {}",
+                plan.packages.len(),
+                json_path.display()
+            );
             if !plan.assumed_present.is_empty() {
                 println!(
                     "note: assuming already installed: {}",
@@ -279,6 +328,21 @@ fn write_text(out_dir: &PathBuf, file_name: &str, text: &str) -> Result<PathBuf,
     let path = out_dir.join(file_name);
     std::fs::write(&path, text).map_err(|e| format!("writing {path:?}: {e}"))?;
     Ok(path)
+}
+
+/// Make a generated script executable (no-op on non-Unix platforms).
+fn chmod_exec(path: &PathBuf) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
+            .map_err(|e| format!("chmod {path:?}: {e}"))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        Ok(())
+    }
 }
 
 #[cfg(test)]

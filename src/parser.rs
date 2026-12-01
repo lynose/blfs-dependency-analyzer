@@ -51,6 +51,7 @@ fn parse_bytes(data: &[u8], path: &Path) -> Result<Vec<Package>, String> {
                             source: path.to_string_lossy().into_owned(),
                             dependencies: Vec::new(),
                             installation: Vec::new(),
+                            download: None,
                         });
                     }
                 }
@@ -181,6 +182,19 @@ pub fn parse_book(book: &Path) -> Result<Vec<Package>, String> {
 
     for pkg in packages.iter_mut() {
         pkg.version = entities.version_of(&pkg.name);
+        if let Some(url) = entities.download_url_of(&pkg.name) {
+            let filename = url
+                .rsplit('/')
+                .next()
+                .map(str::to_string)
+                .filter(|f| !f.is_empty());
+            pkg.download = Some(crate::models::Download {
+                url: Some(url),
+                md5sum: entities.md5sum_of(&pkg.name),
+                filename,
+                size: entities.size_of(&pkg.name),
+            });
+        }
         for dep in pkg.dependencies.iter_mut() {
             dep.version = entities.version_of(&dep.package);
         }

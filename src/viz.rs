@@ -191,6 +191,7 @@ mod tests {
                 })
                 .collect(),
             installation: Vec::new(),
+            download: None,
         }
     }
 
@@ -252,6 +253,7 @@ mod tests {
                 version: None,
             }],
             installation: Vec::new(),
+            download: None,
         };
         let c = pkg("c", &[]);
         let graph = DependencyGraph::new(vec![b, c], Level::ALL.to_vec());
@@ -313,6 +315,7 @@ mod tests {
             source: "t.xml".into(),
             dependencies: Vec::new(),
             installation: Vec::new(),
+            download: None,
         };
         let graph = DependencyGraph::new(vec![plain], Level::ALL.to_vec());
         let tree = render_tree(graph.full_dep_tree("a").as_ref().unwrap());

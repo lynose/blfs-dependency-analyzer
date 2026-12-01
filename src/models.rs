@@ -127,6 +127,28 @@ pub struct BuildStep {
     pub manual: bool,
 }
 
+/// Where to get a package's source archive and how to verify it.
+///
+/// Sourced from the per-file book entities `{name}-download-http`,
+/// `{name}-md5sum` and `{name}-size`. Any field may be missing (e.g. some
+/// books, such as *Gaming Linux from Scratch*, define no checksums).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Download {
+    /// Full URL of the source archive.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    /// Expected MD5 checksum (32 hex digits). `None` when the book defines none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub md5sum: Option<String>,
+    /// Basename of the archive (derived from the URL), e.g.
+    /// `xorg-server-21.1.26.tar.xz`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filename: Option<String>,
+    /// Human-readable size from the book (informational only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<String>,
+}
+
 /// A package section of the book with its declared dependencies.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Package {
@@ -141,6 +163,9 @@ pub struct Package {
     /// Installation commands from `<sect2 role="installation">`, in order.
     #[serde(default)]
     pub installation: Vec<BuildStep>,
+    /// Source archive info (URL, md5sum, size) resolved from the book's entities.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub download: Option<Download>,
 }
 
 /// A node of a dependency tree (root = the queried package).

@@ -79,6 +79,28 @@ impl Entities {
         self.resolved(&format!("{pkg}-version"), 0)
     }
 
+    /// Resolve the source-archive URL of `pkg` via its `{pkg}-download-http`
+    /// entity. Blank values (some books define `" "`) are treated as absent.
+    pub fn download_url_of(&self, pkg: &str) -> Option<String> {
+        self.resolved(&format!("{pkg}-download-http"), 0)
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+    }
+
+    /// Resolve the MD5 checksum of `pkg` via its `{pkg}-md5sum` entity.
+    pub fn md5sum_of(&self, pkg: &str) -> Option<String> {
+        self.resolved(&format!("{pkg}-md5sum"), 0)
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+    }
+
+    /// Resolve the human-readable size of `pkg` via its `{pkg}-size` entity.
+    pub fn size_of(&self, pkg: &str) -> Option<String> {
+        self.resolved(&format!("{pkg}-size"), 0)
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+    }
+
     /// Expand every `entity` reference in `text` (e.g. a build command).
     /// Unknown references are kept as-is.
     pub fn resolve_text(&self, text: &str) -> String {

@@ -121,46 +121,93 @@ to `output/graph.mmd` (arrow styles: `==>` required, `-->` recommended,
 
 ### `blfs-dep gen <package>`
 
-Generate a build script for one package **and its full build-time dependency
-closure**, in dependency order (the target last), from the book's
-`<sect2 role="installation">` sections:
+Generate a **folder of per-package build scripts + a parallel orchestrator**
+for one package and its full build-time dependency closure (target last), from
+the book's `<sect2 role="installation">` sections. Each package gets its own
+self-contained script so they can be built **in parallel**, plus an orchestrator
+that starts a package as soon as its dependencies are done.
 
-- `build-<package>.sh` — a `bash` script (mode `755`), one block per package,
-  ready to run inside a chroot / LFS toolchain
-- `build-<package>.json` — the same plan as structured data (levels, steps,
-  per-package flags)
+Written to `output/build-<package>-<revision>/`:
+
+```
+output/build-xorg-server-systemd/
+├── build.sh            # parallel orchestrator (reads manifest.txt)
+├── manifest.txt        # pkg | deps | script | manual — one line per package
+├── plan.json           # the full build plan as structured data
+├── 01-libpng.sh        # one self-contained script per package (build order)
+├── 02-freetype2.sh
+├── …
+└── 247-xorg-server.sh
+```
+
+**Per-package script** (`NN-<pkg>.sh`, mode `755`) does, in order:
+
+1. **build-history** check — skips the package if `NAME ok` is already in the
+   history file (unless `SKIP_HISTORY=1` / generated with `--no-history-check`);
+2. **download** the source archive into `$SOURCES_DIR` + **MD5 verification** —
+   if the file already exists it is checksummed first; on a mismatch it is
+   re-downloaded **once** and re-checked (verification off with `--no-checksums`,
+   for books without checksums such as *Gaming Linux from Scratch*);
+3. **extract** into `$BUILD_DIR` and `cd` in;
+4. the book's installation steps — `role="root"` steps run under `$SUDO`
+   (single-line commands are prefixed, multi-line `for`/`if`/`while` blocks are
+   wrapped in `$SUDO bash <<'BLFS_ROOT' …`);
+5. **record** `NAME ok` in the history file.
+
+**Orchestrator** (`build.sh`) reads `manifest.txt`, tracks which packages are
+ready (all their in-closure build-time deps done), and runs them concurrently,
+distributing a budget of `nproc * (1 + OVERCOMMIT/100)` build jobs across the
+ready packages — minimum **2 jobs** per package, and a **lone** ready package
+gets **all** the budget. Each job is launched with `MAKEFLAGS="-j$t"` and
+`NINJAJOBS="$t"` so the package's own `make`/`ninja` pick up the job count.
 
 | Flag | Meaning | Default |
 | --- | --- | --- |
 | `--revision <sysv\|systemd>` | Which `<screen revision="...">` variant to use; screens without a revision are always kept | `systemd` |
 | `--single` | Only the target package, no dependency closure | off |
+| `--sources-dir <dir>` | Directory source archives are downloaded to | `/sources` |
+| `--build-dir <dir>` | Directory archives are extracted and built in | `/build` |
+| `--no-checksums` | Skip MD5 verification of downloaded archives | off (checksums on) |
+| `--no-history-check` | Don't skip packages already in the build history | off (check on) |
+| `--overcommit <pct>` | Extra build jobs over the core count, in percent | `20` |
 
 Behaviour details:
 
 - **Levels**: a dependency enters the closure only if it is *active* under
   `-l/--levels` (default `required,recommended`) and not `runtime`.
 - **Assumed present**: LFS base packages that are dependencies but not defined
-  in the book (e.g. `binutils`, `gcc`) are listed as a comment block at the top
-  of the script — they are not rebuilt.
-- **Root steps**: commands from `<screen role="root">` are emitted as-is (a
-  chroot is already root); the header defines `SUDO="${SUDO:-}"` so the book's
-  `sudo`-prefixed commands still work in a non-root shell.
+  in the book (e.g. `binutils`, `gcc`, `libevdev`) are reported on stdout — they
+  are not rebuilt. The orchestrator still schedules around them (they are not
+  in the closure, so they don't block).
+- **Root steps**: commands from `<screen role="root">` run under
+  `SUDO="${SUDO:-}"` (empty when you're already root, as in a chroot).
 - **Manual steps**: steps containing unresolved placeholders (`<replaceable>`
-  text, unknown entities) are written as comments plus an `echo` reminder,
-  since they can't be executed verbatim.
+  text, unknown entities) are written as comments plus an `echo` reminder, since
+  they can't be executed verbatim.
+
+> **Sibling files (`../patch`, …).** The book references patches and extra
+> archives relative to the extracted directory (`../foo.patch`). Because
+> extraction happens in `$BUILD_DIR`, those sibling files must be present in
+> `$BUILD_DIR`. The classic all-in-one LFS layout (tarballs, patches and build
+> all in `/sources`) is the simplest fit: generate with
+> `--build-dir /sources`.
 
 > **Note**: the generated scripts are *output only* — this tool never executes
-> them. Run them yourself inside your chroot/sandbox, e.g.
-> `bash -n output/build-xorg-server.sh` to just parse-check them locally.
+> them. Run them yourself inside your chroot/sandbox; to just parse-check
+> locally: `bash -n output/build-xorg-server-systemd/build.sh`.
 
 ```sh
 blfs-dep gen xorg-server
-# wrote output/build-xorg-server.sh (12 packages in build order, revision: systemd)
-# wrote output/build-xorg-server.json
+# wrote output/build-xorg-server-systemd (247 packages in build order, revision: systemd)
 # note: assuming already installed: binutils, gcc, glibc, …
 
-blfs-dep gen xorg-server --revision sysv
-blfs-dep gen xorg-server --single
+blfs-dep gen xorg-server --revision sysv          # output/build-xorg-server-sysv/
+blfs-dep gen xorg-server --single                 # target only
+blfs-dep gen xorg-server --build-dir /sources     # classic all-in-/sources layout
+blfs-dep gen xorg-server --no-checksums           # book without MD5s (e.g. GLaFS)
+
+# …then, inside the chroot/sandbox:
+#   cd output/build-xorg-server-systemd && ./build.sh
 ```
 
 ## Output files
