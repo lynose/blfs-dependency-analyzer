@@ -1,21 +1,114 @@
-use crate::build::BuildPlan;
-use crate::models::Role;
+use std::collections::BTreeSet;
 
-/// Render the self-contained build script for **one** package.
+use regex::Regex;
+
+use crate::build::{BuildPlan, PackageBuild};
+use crate::models::{BuildStep, Role};
+
+/// One "emission" of the per-package **main** script: either a run of steps
+/// that are executed inline (user-context steps and manual/placeholder steps),
+/// or a run of root steps delegated to its own root script (launched via
+/// `$SUDO`).
+enum Emit<'a> {
+    Inline(Vec<&'a BuildStep>),
+    Root(String, Vec<&'a BuildStep>),
+}
+
+/// Paths the book references relative to the sources dir via `../` (or
+/// `../../`) — patches, secondary doc archives, etc. These live in the
+/// sources/archive dir and must be copied into the build dir so the relative
+/// references resolve (the sources dir itself is left untouched).
+fn referenced_source_files(steps: &[BuildStep]) -> Vec<String> {
+    let re = Regex::new(r"(?:\.\./){1,2}([A-Za-z0-9._/-]+)").expect("static regex");
+    let mut set: BTreeSet<String> = BTreeSet::new();
+    for step in steps {
+        if step.manual {
+            continue;
+        }
+        for cap in re.captures_iter(&step.command) {
+            let tok = cap
+                .get(1)
+                .map(|m| m.as_str().to_string())
+                .unwrap_or_default();
+            if tok.is_empty() || tok == "." || tok == ".." {
+                continue;
+            }
+            set.insert(tok);
+        }
+    }
+    set.into_iter().collect()
+}
+
+/// Split a package's ordered steps into consecutive same-role runs.
 ///
-/// Each package gets its own script so they can be built in parallel. The
-/// script handles, in order:
+/// User-context and manual steps stay inline in the main script; each run of
+/// non-manual root steps becomes a separate `<prefix>-r<N>.root.sh` script so
+/// root work never has to be wrapped in a heredoc (no `$SUDO` / escaping
+/// corner cases). The root script inherits the working directory from the
+/// main script, so interleaved user/root sequences keep their order and CWD.
+fn emission_plan(index: usize, pkg: &PackageBuild) -> Vec<Emit<'_>> {
+    let prefix = format!("{:02}-{}", index + 1, pkg.name);
+    let mut plan: Vec<Emit> = Vec::new();
+    let mut inline: Vec<&BuildStep> = Vec::new();
+    let mut root: Vec<&BuildStep> = Vec::new();
+    let mut root_n = 0usize;
+
+    let flush_inline = |p: &mut Vec<Emit>, buf: &mut Vec<&BuildStep>| {
+        if !buf.is_empty() {
+            p.push(Emit::Inline(std::mem::take(buf)));
+        }
+    };
+    let flush_root = |p: &mut Vec<Emit>, buf: &mut Vec<&BuildStep>, prefix: &str, n: &mut usize| {
+        if !buf.is_empty() {
+            *n += 1;
+            p.push(Emit::Root(
+                format!("{prefix}-r{n}.root.sh"),
+                std::mem::take(buf),
+            ));
+        }
+    };
+
+    for step in &pkg.steps {
+        if step.role == Role::Root && !step.manual {
+            flush_inline(&mut plan, &mut inline);
+            root.push(step);
+        } else {
+            flush_root(&mut plan, &mut root, &prefix, &mut root_n);
+            inline.push(step);
+        }
+    }
+    flush_inline(&mut plan, &mut inline);
+    flush_root(&mut plan, &mut root, &prefix, &mut root_n);
+    plan
+}
+
+/// 0-based position of `pkg` within the plan (its build-order index).
+fn script_index(plan: &BuildPlan, pkg: &PackageBuild) -> usize {
+    plan.packages
+        .iter()
+        .position(|p| p.name == pkg.name)
+        .unwrap_or(0)
+}
+
+/// Render the self-contained **main** build script for one package.
+///
+/// Each package gets its own script so packages can be built in parallel. The
+/// main script handles, in order:
 ///
 /// 1. a **build-history** check (skip if already built, unless disabled),
 /// 2. **download** of the source archive + **MD5 verification** (one retry on
-///    mismatch; verification can be disabled for books without checksums),
-/// 3. extraction into the build directory,
-/// 4. the book's installation steps (`role="root"` steps prefixed with
+///    mismatch; verification can be disabled for books without checksums) —
+///    always into the sources/archive dir,
+/// 3. extraction into the build directory, and a copy of any `../`-referenced
+///    source files (patches, extra archives) from the sources dir into the
+///    build dir,
+/// 4. the book's installation steps: user steps inline, and each run of root
+///    steps delegated to a companion `NN-<pkg>-rN.root.sh` (launched via
 ///    `$SUDO`),
 /// 5. recording success in the build history.
 ///
 /// It is only ever *generated* by this tool, never executed here.
-pub fn render_package_shell(plan: &BuildPlan, pkg: &crate::build::PackageBuild) -> String {
+pub fn render_package_shell(plan: &BuildPlan, pkg: &PackageBuild) -> String {
     let name = &pkg.name;
     let version = pkg.version.as_deref().unwrap_or("");
     let label = if version.is_empty() {
@@ -55,8 +148,9 @@ pub fn render_package_shell(plan: &BuildPlan, pkg: &crate::build::PackageBuild) 
     if version.is_empty() {
         o.push_str(&format!("NAME=\"{name}\"\n"));
     } else {
-        o.push_str(&format!("NAME=\"{name}-${{VERSION}}\"\n"));
+        o.push_str("NAME=\"{name}-${VERSION}\"\n");
     }
+    o.push_str("HERE=\"$(cd \"$(dirname \"${BASH_SOURCE[0]}\")\" && pwd)\"\n");
 
     if let Some(dl) = &pkg.download {
         o.push_str(&format!("URL=\"{}\"\n", dl.url.as_deref().unwrap_or("")));
@@ -121,63 +215,60 @@ pub fn render_package_shell(plan: &BuildPlan, pkg: &crate::build::PackageBuild) 
     o.push_str("fi\n");
 
     o.push('\n');
-    o.push_str("# --- extract + build ---\n");
+    o.push_str("# --- extract ---\n");
     o.push_str("if [ -n \"$URL\" ]; then\n");
     o.push_str("    mkdir -p \"$BUILD_DIR\"\n");
     o.push_str("    rm -rf \"$BUILD_DIR/$NAME\"\n");
     o.push_str("    tar -xf \"$SOURCES_DIR/$FILE\" -C \"$BUILD_DIR\"\n");
     o.push_str("    cd \"$BUILD_DIR/$NAME\"\n");
+    let refs = referenced_source_files(&pkg.steps);
+    if !refs.is_empty() {
+        o.push_str(
+            "    # copy source files referenced via ../ (patches, extra archives) from the sources dir\n",
+        );
+        o.push_str(&format!("    for f in {};\n", refs.join(" ")));
+        o.push_str("        [ -f \"$SOURCES_DIR/$f\" ] || continue\n");
+        o.push_str("        mkdir -p \"$(dirname \"$BUILD_DIR/$f\")\"\n");
+        o.push_str("        cp -p \"$SOURCES_DIR/$f\" \"$BUILD_DIR/$f\" 2>/dev/null || true\n");
+        o.push_str("    done\n");
+    }
     o.push_str("else\n");
     o.push_str("    cd \"$SOURCES_DIR/$NAME\"\n");
     o.push_str("fi\n");
-    o.push('\n');
 
-    for step in &pkg.steps {
-        let marker = match step.role {
-            Role::Root => "root",
-            Role::User => step.kind.as_str(),
-        };
-        if step.manual {
-            o.push_str(&format!(
-                "# ({marker}) — manual step (placeholder): substitute and run by hand\n"
-            ));
-            for line in step.command.lines() {
-                o.push_str("# ");
-                o.push_str(line);
-                o.push('\n');
-            }
-            o.push_str(&format!(
-                "echo \"!! {name}: substitute the placeholder above and run it manually\" >&2\n\n"
-            ));
-            continue;
-        }
-        o.push_str(&format!("# ({marker})\n"));
-        if step.role == Role::Root && step.command.trim().contains('\n') {
-            // A multi-line root block (for/if/while, or several commands) cannot
-            // be prefixed with `$SUDO`; run the whole block as root in one bash.
-            // The inner shell inherits the build dir and the exported
-            // environment, and does all expansion (loop vars, $LO_PREFIX, ...).
-            o.push_str("$SUDO bash <<'BLFS_ROOT'\n");
-            o.push_str(&step.command);
-            if !step.command.ends_with('\n') {
-                o.push('\n');
-            }
-            o.push_str("BLFS_ROOT\n");
-        } else {
-            let prefix = if step.role == Role::Root {
-                "$SUDO "
-            } else {
-                ""
-            };
-            for (i, line) in step.command.lines().enumerate() {
-                if i == 0 {
-                    o.push_str(prefix);
+    o.push('\n');
+    for emit in &emission_plan(script_index(plan, pkg), pkg) {
+        match emit {
+            Emit::Inline(steps) => {
+                for step in steps {
+                    let marker = step.kind.as_str();
+                    if step.manual {
+                        o.push_str(&format!(
+                            "# ({marker}) — manual step (placeholder): substitute and run by hand\n"
+                        ));
+                        for line in step.command.lines() {
+                            o.push_str("# ");
+                            o.push_str(line);
+                            o.push('\n');
+                        }
+                        o.push_str(&format!(
+                            "echo \"!! {name}: substitute the placeholder above and run it manually\" >&2\n\n"
+                        ));
+                    } else {
+                        o.push_str(&format!("# ({marker})\n"));
+                        for line in step.command.lines() {
+                            o.push_str(line);
+                            o.push('\n');
+                        }
+                        o.push('\n');
+                    }
                 }
-                o.push_str(line);
-                o.push('\n');
+            }
+            Emit::Root(root_script, _) => {
+                o.push_str(&format!("# (root) — delegated to {root_script}\n"));
+                o.push_str(&format!("$SUDO bash \"$HERE/{root_script}\"\n\n"));
             }
         }
-        o.push('\n');
     }
 
     o.push_str("# --- record success ---\n");
@@ -189,8 +280,51 @@ pub fn render_package_shell(plan: &BuildPlan, pkg: &crate::build::PackageBuild) 
     o
 }
 
-/// Render the `manifest.txt` consumed by the parallel orchestrator:
-/// one line per package in build order — `pkg|deps|script|manual`.
+/// Render the companion **root** script(s) for a package: one per run of
+/// consecutive root steps. Each runs as root (invoked by the main script via
+/// `$SUDO`), in the inherited working directory, with **no** `$SUDO` prefix
+/// and **no** heredoc — so multi-line root blocks carry over verbatim and the
+/// only quoting concern is a plain `bash` script.
+pub fn render_package_root_scripts(plan: &BuildPlan, pkg: &PackageBuild) -> Vec<(String, String)> {
+    let index = script_index(plan, pkg);
+    let name = &pkg.name;
+    let version = pkg.version.as_deref().unwrap_or("");
+    let label = if version.is_empty() {
+        name.clone()
+    } else {
+        format!("{name} {version}")
+    };
+
+    let mut out = Vec::new();
+    for emit in &emission_plan(index, pkg) {
+        if let Emit::Root(root_script, steps) = emit {
+            let mut r = String::new();
+            r.push_str("#!/bin/bash\n");
+            r.push_str(&format!(
+                "# {label} — root steps (generated by blfs-dep `gen`, revision: {})\n",
+                plan.revision
+            ));
+            r.push_str(
+                "# Runs as root, in the package build dir (CWD inherited from the main script).\n",
+            );
+            r.push_str("set -euo pipefail\n\n");
+            for step in steps {
+                r.push_str(&format!("# (root {})\n", step.kind.as_str()));
+                for line in step.command.lines() {
+                    r.push_str(line);
+                    r.push('\n');
+                }
+                r.push('\n');
+            }
+            out.push((root_script.clone(), r));
+        }
+    }
+    out
+}
+
+/// Render the `manifest.txt` consumed by the runner: one line per package in
+/// build order — `pkg|deps|script|manual`. The `script` is the package's main
+/// script (its root scripts are invoked by the main script, not the runner).
 pub fn render_manifest(plan: &BuildPlan) -> String {
     let mut o = String::from("# pkg|deps(space-sep)|script|manual(0/1)\n");
     for (i, pkg) in plan.packages.iter().enumerate() {
@@ -205,152 +339,6 @@ pub fn render_manifest(plan: &BuildPlan) -> String {
     o
 }
 
-/// Render the parallel orchestrator `build.sh`. It reads `manifest.txt`,
-/// starts a package's script as soon as its build-time dependencies are done,
-/// and distributes the `nproc`-based (plus overcommit) build-job budget across
-/// ready packages (minimum 2 jobs each; a single ready package gets all).
-pub fn render_orchestrator(plan: &BuildPlan) -> String {
-    let template = r#"#!/bin/bash
-# Parallel build of __TARGET__ and its dependencies (revision: __REVISION__)
-# Generated by blfs-dep `gen`. Run inside a chroot/LFS sandbox only.
-#
-# Reads manifest.txt and starts each package script as soon as its build-time
-# dependencies are done, distributing `nproc` * (1 + OVERCOMMIT/100) build jobs
-# across the ready packages (min 2 jobs each; a lone ready package gets all).
-
-set -uo pipefail
-
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-MANIFEST="$HERE/manifest.txt"
-HISTORY_FILE="${HISTORY_FILE:-/var/lib/blfs-build-history}"
-SKIP_HISTORY="${SKIP_HISTORY:-0}"
-CHECKSUMS="${CHECKSUMS:-__CHECKSUMS__}"
-OVERCOMMIT="${OVERCOMMIT:-__OVERCOMMIT__}"
-
-NPROC="$(nproc 2>/dev/null || echo 4)"
-BUDGET=$(( NPROC * (100 + OVERCOMMIT) / 100 ))
-[ "$BUDGET" -lt 2 ] && BUDGET=2
-
-ORDER=()
-declare -A SCRIPT DEPS MANUAL INM
-while IFS='|' read -r pkg deps script manual; do
-    case "$pkg" in ''|\#*) continue ;; esac
-    ORDER+=("$pkg")
-    SCRIPT["$pkg"]="$script"
-    DEPS["$pkg"]="$deps"
-    MANUAL["$pkg"]="$manual"
-    INM["$pkg"]=1
-done < "$MANIFEST"
-
-declare -A DONE RUNNING THREADS FAILED
-
-used_threads() { local s=0 p; for p in "${!THREADS[@]}"; do s=$(( s + THREADS[$p] )); done; echo "$s"; }
-
-dep_ready() {
-    local d
-    for d in ${DEPS[$1]}; do
-        [ -n "${INM[$d]:-}" ] || continue
-        [ -n "${DONE[$d]:-}" ] || return 1
-    done
-    return 0
-}
-
-log() { printf '%s\n' "$*"; }
-
-while :; do
-    # reap finished jobs
-    for p in "${!RUNNING[@]}"; do
-        if ! kill -0 "${RUNNING[$p]}" 2>/dev/null; then
-            wait "${RUNNING[$p]}"; rc=$?
-            unset "RUNNING[$p]" "THREADS[$p]"
-            if [ "$rc" -eq 0 ]; then log "OK    $p"; DONE["$p"]=1
-            else log "FAIL  $p (exit $rc)"; FAILED["$p"]="$rc"; fi
-        fi
-    done
-
-    pending=0
-    for p in "${ORDER[@]}"; do
-        if [ -z "${DONE[$p]:-}" ] && [ -z "${RUNNING[$p]:-}" ]; then pending=1; break; fi
-    done
-    [ "$pending" -eq 0 ] && break
-
-    # packages whose build-time dependencies are all done
-    eligible=()
-    for p in "${ORDER[@]}"; do
-        [ -n "${DONE[$p]:-}" ] && continue
-        [ -n "${RUNNING[$p]:-}" ] && continue
-        dep_ready "$p" && eligible+=("$p")
-    done
-
-    # nothing ready and nothing running -> a dependency failed / is unavailable
-    if [ "${#eligible[@]}" -eq 0 ] && [ "${#RUNNING[@]}" -eq 0 ]; then
-        log "ERROR: cannot proceed — a dependency failed or is unavailable:"
-        for p in "${ORDER[@]}"; do
-            if [ -z "${DONE[$p]:-}" ] && [ -z "${RUNNING[$p]:-}" ]; then
-                log "  stuck: $p (deps: ${DEPS[$p]})"
-            fi
-        done
-        break
-    fi
-
-    # manual packages are skipped (with a warning) so they don't block
-    for p in "${eligible[@]}"; do
-        if [ "${MANUAL[$p]}" = "1" ]; then
-            log "SKIP  $p (manual — build it by hand)"
-            DONE["$p"]=1
-        fi
-    done
-
-    free=$(( BUDGET - $(used_threads) ))
-    if [ "$free" -ge 2 ]; then
-        runnable=()
-        for p in "${eligible[@]}"; do
-            [ "${MANUAL[$p]}" = "1" ] && continue
-            runnable+=("$p")
-        done
-        if [ "${#runnable[@]}" -gt 0 ]; then
-            if [ "${#RUNNING[@]}" -eq 0 ] && [ "${#runnable[@]}" -eq 1 ]; then
-                threads=$BUDGET
-                to_start=("${runnable[0]}")
-            else
-                threads=$(( free / ${#runnable[@]} ))
-                [ "$threads" -lt 2 ] && threads=2
-                to_start=("${runnable[@]}")
-            fi
-            for p in "${to_start[@]}"; do
-                [ "$free" -ge 2 ] || break
-                t=$threads
-                [ "$t" -gt "$free" ] && t=$free
-                log "START $p (jobs=$t)"
-                ( cd "$HERE" && SKIP_HISTORY="$SKIP_HISTORY" CHECKSUMS="$CHECKSUMS" \
-                  HISTORY_FILE="$HISTORY_FILE" MAKEFLAGS="-j$t" NINJAJOBS="$t" \
-                  bash "${SCRIPT[$p]}" ) &
-                RUNNING["$p"]=$!
-                THREADS["$p"]=$t
-                free=$(( free - t ))
-            done
-        fi
-    fi
-
-    sleep 1
-done
-
-if [ "${#FAILED[@]}" -gt 0 ]; then
-    log "finished with ${#FAILED[@]} failure(s): ${!FAILED[*]}"
-    exit 1
-fi
-log "all ${#ORDER[@]} packages built"
-"#;
-    template
-        .replace("__TARGET__", &plan.target)
-        .replace("__REVISION__", &plan.revision)
-        .replace(
-            "__CHECKSUMS__",
-            if plan.checksums_enabled { "1" } else { "0" },
-        )
-        .replace("__OVERCOMMIT__", &plan.overcommit_pct.to_string())
-}
-
 /// Render the build plan as pretty-printed JSON.
 pub fn render_json(plan: &BuildPlan) -> String {
     serde_json::to_string_pretty(plan).expect("BuildPlan serializes")
@@ -359,8 +347,8 @@ pub fn render_json(plan: &BuildPlan) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::build::{BuildPlan, PackageBuild};
-    use crate::models::{BuildStep, Download, Level, Role, StepKind};
+    use crate::build::BuildPlan;
+    use crate::models::{Download, Level, StepKind};
 
     fn plan() -> BuildPlan {
         BuildPlan {
@@ -447,10 +435,11 @@ mod tests {
         assert!(sh.contains("CHECKSUMS=\"${CHECKSUMS:-1}\""));
         assert!(sh.contains("NAME=\"base-${VERSION}\""));
         assert!(sh.contains("URL=\"https://example.org/base-1.0.tar.xz\""));
+        assert!(sh.contains("HERE=\"$(cd \"$(dirname \"${BASH_SOURCE[0]}\")\" && pwd)\""));
     }
 
     #[test]
-    fn package_script_has_history_download_and_sudo() {
+    fn package_script_has_history_download_and_delegates_root() {
         let sh = render_package_shell(&plan(), &plan().packages[0]);
         // build-history skip
         assert!(sh.contains("grep -qxF \"$NAME ok\" \"$HISTORY_FILE\""));
@@ -462,10 +451,11 @@ mod tests {
         // extract
         assert!(sh.contains("tar -xf \"$SOURCES_DIR/$FILE\" -C \"$BUILD_DIR\""));
         assert!(sh.contains("cd \"$BUILD_DIR/$NAME\""));
-        // root steps prefixed with $SUDO
-        assert!(sh.contains("# (root)\n$SUDO make install"));
-        // user steps not prefixed
+        // user steps inline (no prefix)
         assert!(sh.contains("# (build)\nmake &&\nmake check"));
+        // root steps delegated to a companion root script (invoked via $SUDO)
+        assert!(sh.contains("# (root) — delegated to 01-base-r1.root.sh"));
+        assert!(sh.contains("$SUDO bash \"$HERE/01-base-r1.root.sh\""));
         // manual (placeholder) step commented + reminder
         assert!(sh.contains("# (root) — manual step (placeholder)"));
         assert!(sh.contains("# usermod -a -G lpadmin <username>"));
@@ -475,7 +465,7 @@ mod tests {
     }
 
     #[test]
-    fn multi_line_root_block_is_wrapped_for_sudo() {
+    fn root_steps_go_to_companion_root_script() {
         let p = BuildPlan {
             target: "lo".into(),
             revision: "systemd".into(),
@@ -512,13 +502,159 @@ mod tests {
             overcommit_pct: 20,
         };
         let sh = render_package_shell(&p, &p.packages[0]);
-        // single-line root command: prefixed with $SUDO
-        assert!(sh.contains("# (root)\n$SUDO make distro-pack-install"));
-        // multi-line root block: wrapped as a whole, run under $SUDO
-        assert!(sh.contains("$SUDO bash <<'BLFS_ROOT'"));
-        assert!(sh.contains("if [ -d /opt/lo ]; then"));
-        assert!(sh.contains("\nBLFS_ROOT\n"));
-        // and the whole script is valid bash
+        // the main script delegates the whole root run to a companion script
+        assert!(sh.contains("$SUDO bash \"$HERE/01-lo-r1.root.sh\""));
+        // and it does not embed the root commands or a heredoc itself
+        assert!(!sh.contains("BLFS_ROOT"));
+        assert!(!sh.contains("make distro-pack-install"));
+
+        let scripts = render_package_root_scripts(&p, &p.packages[0]);
+        assert_eq!(scripts.len(), 1);
+        let (name, root) = &scripts[0];
+        assert_eq!(name, "01-lo-r1.root.sh");
+        // multi-line root block carried over verbatim, no $SUDO, no heredoc
+        assert!(root.starts_with("#!/bin/bash\n"));
+        assert!(root.contains("set -euo pipefail"));
+        assert!(root.contains("make distro-pack-install"));
+        assert!(root.contains("if [ -d /opt/lo ]; then\n  ln -svf /opt/lo/lib /usr/lib\nfi"));
+        assert!(!root.contains("SUDO"));
+        assert!(!root.contains("BLFS_ROOT"));
+
+        // both scripts are valid bash
+        for script in [sh, root.clone()] {
+            let out = std::process::Command::new("bash")
+                .args(["-n", "-c", &script])
+                .output()
+                .expect("bash -n runs");
+            assert!(
+                out.status.success(),
+                "syntax failed: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+    }
+
+    #[test]
+    fn interleaved_user_and_root_steps_keep_order() {
+        let p = BuildPlan {
+            target: "x".into(),
+            revision: "systemd".into(),
+            levels: vec![Level::Required],
+            packages: vec![PackageBuild {
+                name: "x".into(),
+                version: Some("1.0".into()),
+                steps: vec![
+                    BuildStep {
+                        revision: None,
+                        role: Role::User,
+                        kind: StepKind::Build,
+                        command: "make".into(),
+                        manual: false,
+                    },
+                    BuildStep {
+                        revision: None,
+                        role: Role::Root,
+                        kind: StepKind::Build,
+                        command: "make install".into(),
+                        manual: false,
+                    },
+                    BuildStep {
+                        revision: None,
+                        role: Role::User,
+                        kind: StepKind::Build,
+                        command: "make doc".into(),
+                        manual: false,
+                    },
+                    BuildStep {
+                        revision: None,
+                        role: Role::Root,
+                        kind: StepKind::Build,
+                        command: "make install/doc".into(),
+                        manual: false,
+                    },
+                ],
+                manual: false,
+                download: None,
+                deps: Vec::new(),
+            }],
+            assumed_present: Vec::new(),
+            sources_dir: "/sources".into(),
+            build_dir: "/build".into(),
+            checksums_enabled: true,
+            history_check_enabled: true,
+            overcommit_pct: 20,
+        };
+        let sh = render_package_shell(&p, &p.packages[0]);
+        // two separate root runs -> two root scripts, invoked in order,
+        // interleaved with the inline user steps.
+        let r1 = sh
+            .find("$SUDO bash \"$HERE/01-x-r1.root.sh\"")
+            .expect("r1 invoked");
+        let r2 = sh
+            .find("$SUDO bash \"$HERE/01-x-r2.root.sh\"")
+            .expect("r2 invoked");
+        let user_doc = sh.find("make doc").expect("user step inline");
+        assert!(
+            r1 < user_doc && user_doc < r2,
+            "user step between the two root runs"
+        );
+
+        let scripts = render_package_root_scripts(&p, &p.packages[0]);
+        assert_eq!(
+            scripts.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(),
+            vec!["01-x-r1.root.sh", "01-x-r2.root.sh"]
+        );
+        assert!(scripts[0].1.contains("make install"));
+        assert!(scripts[1].1.contains("make install/doc"));
+    }
+
+    #[test]
+    fn main_script_copies_referenced_source_files() {
+        let p = BuildPlan {
+            target: "p".into(),
+            revision: "systemd".into(),
+            levels: vec![Level::Required],
+            packages: vec![PackageBuild {
+                name: "p".into(),
+                version: Some("1.0".into()),
+                steps: vec![
+                    BuildStep {
+                        revision: None,
+                        role: Role::User,
+                        kind: StepKind::Pre,
+                        command: "patch -Np1 < ../p-1.0-fix-1.patch".into(),
+                        manual: false,
+                    },
+                    BuildStep {
+                        revision: None,
+                        role: Role::User,
+                        kind: StepKind::Doc,
+                        command: "tar xf ../../p-doc-1.0.tar.xz -C ..".into(),
+                        manual: false,
+                    },
+                ],
+                manual: false,
+                download: Some(Download {
+                    url: Some("https://example.org/p-1.0.tar.xz".into()),
+                    md5sum: Some("bbae291f5e85ca0e4ab07a539b8e8af6".into()),
+                    filename: Some("p-1.0.tar.xz".into()),
+                    size: None,
+                }),
+                deps: Vec::new(),
+            }],
+            assumed_present: Vec::new(),
+            sources_dir: "/sources".into(),
+            build_dir: "/build".into(),
+            checksums_enabled: true,
+            history_check_enabled: true,
+            overcommit_pct: 20,
+        };
+        let sh = render_package_shell(&p, &p.packages[0]);
+        // both ../ and ../../ referenced files are copied from sources to build
+        assert!(sh.contains("for f in p-1.0-fix-1.patch p-doc-1.0.tar.xz;"));
+        assert!(sh.contains("[ -f \"$SOURCES_DIR/$f\" ] || continue"));
+        assert!(sh.contains("cp -p \"$SOURCES_DIR/$f\" \"$BUILD_DIR/$f\" 2>/dev/null || true"));
+        // and it stays valid bash
         let out = std::process::Command::new("bash")
             .args(["-n", "-c", &sh])
             .output()
@@ -536,6 +672,7 @@ mod tests {
         assert!(sh.contains("no installation steps for revision 'systemd' — build it manually"));
         assert!(sh.contains("exit 0"));
         assert!(!sh.contains("tar -xf"));
+        assert!(render_package_root_scripts(&plan(), &plan().packages[2]).is_empty());
     }
 
     #[test]
@@ -543,17 +680,23 @@ mod tests {
         let p = plan();
         for pkg in &p.packages {
             let sh = render_package_shell(&p, pkg);
-            let out = std::process::Command::new("bash")
-                .args(["-n", "-c", &sh])
-                .output()
-                .expect("bash -n runs");
-            assert!(
-                out.status.success(),
-                "syntax check failed for {}: {}",
-                pkg.name,
-                String::from_utf8_lossy(&out.stderr)
-            );
+            check_bash(&sh, &format!("main {}", pkg.name));
+            for (_, root) in render_package_root_scripts(&p, pkg) {
+                check_bash(&root, &format!("root {}", pkg.name));
+            }
         }
+    }
+
+    fn check_bash(script: &str, what: &str) {
+        let out = std::process::Command::new("bash")
+            .args(["-n", "-c", script])
+            .output()
+            .expect("bash -n runs");
+        assert!(
+            out.status.success(),
+            "syntax check failed for {what}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
     }
 
     #[test]
@@ -563,38 +706,6 @@ mod tests {
         assert!(m.contains("base||01-base.sh|0\n"));
         assert!(m.contains("top|base|02-top.sh|0\n"));
         assert!(m.contains("manualpkg||03-manualpkg.sh|1\n"));
-    }
-
-    #[test]
-    fn orchestrator_has_scheduler_and_is_valid() {
-        let o = render_orchestrator(&plan());
-        assert!(o.starts_with("#!/bin/bash\n"));
-        assert!(o.contains("NPROC=\"$(nproc 2>/dev/null || echo 4)\""));
-        assert!(o.contains("BUDGET=$(( NPROC * (100 + OVERCOMMIT) / 100 ))"));
-        assert!(o.contains("OVERCOMMIT=\"${OVERCOMMIT:-20}\""));
-        assert!(o.contains("CHECKSUMS=\"${CHECKSUMS:-1}\""));
-        assert!(o.contains("MAKEFLAGS=\"-j$t\""));
-        assert!(o.contains("NINJAJOBS=\"$t\""));
-        assert!(o.contains("threads=$BUDGET"));
-        assert!(o.contains("[ \"$threads\" -lt 2 ] && threads=2"));
-        assert!(o.contains("dep_ready"));
-        let out = std::process::Command::new("bash")
-            .args(["-n", "-c", &o])
-            .output()
-            .expect("bash -n runs");
-        assert!(
-            out.status.success(),
-            "orchestrator syntax failed: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-    }
-
-    #[test]
-    fn orchestrator_respects_disabled_checksums() {
-        let mut p = plan();
-        p.checksums_enabled = false;
-        let o = render_orchestrator(&p);
-        assert!(o.contains("CHECKSUMS=\"${CHECKSUMS:-0}\""));
     }
 
     #[test]
