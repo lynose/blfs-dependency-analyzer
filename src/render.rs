@@ -53,32 +53,33 @@ fn emission_plan(index: usize, pkg: &PackageBuild) -> Vec<Emit<'_>> {
     let mut root: Vec<&BuildStep> = Vec::new();
     let mut root_n = 0usize;
 
-    let flush_inline = |p: &mut Vec<Emit>, buf: &mut Vec<&BuildStep>| {
-        if !buf.is_empty() {
-            p.push(Emit::Inline(std::mem::take(buf)));
-        }
-    };
-    let flush_root = |p: &mut Vec<Emit>, buf: &mut Vec<&BuildStep>, prefix: &str, n: &mut usize| {
-        if !buf.is_empty() {
-            *n += 1;
-            p.push(Emit::Root(
-                format!("{prefix}-r{n}.root.sh"),
-                std::mem::take(buf),
-            ));
-        }
-    };
-
     for step in &pkg.steps {
         if step.role == Role::Root && !step.manual {
-            flush_inline(&mut plan, &mut inline);
+            if !inline.is_empty() {
+                plan.push(Emit::Inline(std::mem::take(&mut inline)));
+            }
             root.push(step);
         } else {
-            flush_root(&mut plan, &mut root, &prefix, &mut root_n);
+            if !root.is_empty() {
+                root_n += 1;
+                plan.push(Emit::Root(
+                    format!("{prefix}-r{root_n}.root.sh"),
+                    std::mem::take(&mut root),
+                ));
+            }
             inline.push(step);
         }
     }
-    flush_inline(&mut plan, &mut inline);
-    flush_root(&mut plan, &mut root, &prefix, &mut root_n);
+    if !inline.is_empty() {
+        plan.push(Emit::Inline(std::mem::take(&mut inline)));
+    }
+    if !root.is_empty() {
+        root_n += 1;
+        plan.push(Emit::Root(
+            format!("{prefix}-r{root_n}.root.sh"),
+            std::mem::take(&mut root),
+        ));
+    }
     plan
 }
 
@@ -148,7 +149,7 @@ pub fn render_package_shell(plan: &BuildPlan, pkg: &PackageBuild) -> String {
     if version.is_empty() {
         o.push_str(&format!("NAME=\"{name}\"\n"));
     } else {
-        o.push_str("NAME=\"{name}-${VERSION}\"\n");
+        o.push_str(&format!("NAME=\"{}-${{VERSION}}\"\n", name));
     }
     o.push_str("HERE=\"$(cd \"$(dirname \"${BASH_SOURCE[0]}\")\" && pwd)\"\n");
 
@@ -226,7 +227,7 @@ pub fn render_package_shell(plan: &BuildPlan, pkg: &PackageBuild) -> String {
         o.push_str(
             "    # copy source files referenced via ../ (patches, extra archives) from the sources dir\n",
         );
-        o.push_str(&format!("    for f in {};\n", refs.join(" ")));
+        o.push_str(&format!("    for f in {}; do\n", refs.join(" ")));
         o.push_str("        [ -f \"$SOURCES_DIR/$f\" ] || continue\n");
         o.push_str("        mkdir -p \"$(dirname \"$BUILD_DIR/$f\")\"\n");
         o.push_str("        cp -p \"$SOURCES_DIR/$f\" \"$BUILD_DIR/$f\" 2>/dev/null || true\n");
@@ -457,7 +458,7 @@ mod tests {
         assert!(sh.contains("# (root) — delegated to 01-base-r1.root.sh"));
         assert!(sh.contains("$SUDO bash \"$HERE/01-base-r1.root.sh\""));
         // manual (placeholder) step commented + reminder
-        assert!(sh.contains("# (root) — manual step (placeholder)"));
+        assert!(sh.contains("# (build) — manual step (placeholder)"));
         assert!(sh.contains("# usermod -a -G lpadmin <username>"));
         assert!(sh.contains("substitute the placeholder above and run it manually"));
         // record success

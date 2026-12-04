@@ -13,4 +13,5 @@ pub mod graph;
 pub mod models;
 pub mod parser;
 pub mod render;
+pub mod runner;
 pub mod viz;

@@ -57,6 +57,7 @@ src/
 ├── viz.rs      # ASCII tree + Mermaid renderers
 ├── build.rs    # BuildPlan: dependency closure + installation steps
 ├── render.rs   # Shell + JSON build-script renderers
+├── runner.rs   # parallel build orchestrator (reads plan.json, spawns scripts)
 └── main.rs     # blfs-dep CLI (clap)
 examples/peek.rs # dev helper: quickly dump one package's section
 ```
@@ -121,26 +122,28 @@ to `output/graph.mmd` (arrow styles: `==>` required, `-->` recommended,
 
 ### `blfs-dep gen <package>`
 
-Generate a **folder of per-package build scripts + a parallel orchestrator**
-for one package and its full build-time dependency closure (target last), from
-the book's `<sect2 role="installation">` sections. Each package gets its own
-self-contained script so they can be built **in parallel**, plus an orchestrator
-that starts a package as soon as its dependencies are done.
+Generate a **folder of per-package build scripts** for one package and its full
+build-time dependency closure (target last), from the book's
+`<sect2 role="installation">` sections. Each package gets its own self-contained
+**main** script so they can be built **in parallel**; runs of `role="root"`
+steps are split into companion **root** scripts (invoked via `$SUDO`) so no root
+command needs a heredoc or `$SUDO` prefix. A separate `blfs-dep run <folder>`
+subcommand builds the folder in parallel (see below).
 
 Written to `output/build-<package>-<revision>/`:
 
 ```
 output/build-xorg-server-systemd/
-├── build.sh            # parallel orchestrator (reads manifest.txt)
-├── manifest.txt        # pkg | deps | script | manual — one line per package
-├── plan.json           # the full build plan as structured data
-├── 01-libpng.sh        # one self-contained script per package (build order)
+├── manifest.txt             # pkg | deps | script | manual — one line per package
+├── plan.json                # the full build plan as structured data
+├── 01-libpng.sh             # one main script per package (build order)
+├── 01-libpng-r1.root.sh     # companion root script (one per run of root steps)
 ├── 02-freetype2.sh
 ├── …
 └── 247-xorg-server.sh
 ```
 
-**Per-package script** (`NN-<pkg>.sh`, mode `755`) does, in order:
+**Per-package main script** (`NN-<pkg>.sh`, mode `755`) does, in order:
 
 1. **build-history** check — skips the package if `NAME ok` is already in the
    history file (unless `SKIP_HISTORY=1` / generated with `--no-history-check`);
@@ -148,18 +151,35 @@ output/build-xorg-server-systemd/
    if the file already exists it is checksummed first; on a mismatch it is
    re-downloaded **once** and re-checked (verification off with `--no-checksums`,
    for books without checksums such as *Gaming Linux from Scratch*);
-3. **extract** into `$BUILD_DIR` and `cd` in;
-4. the book's installation steps — `role="root"` steps run under `$SUDO`
-   (single-line commands are prefixed, multi-line `for`/`if`/`while` blocks are
-   wrapped in `$SUDO bash <<'BLFS_ROOT' …`);
+3. **extract** into `$BUILD_DIR` and `cd` in, then **copy** any `../`-referenced
+   files (patches, extra archives) from `$SOURCES_DIR` into `$BUILD_DIR` so the
+   book's relative references resolve (the sources dir is left untouched);
+4. the book's installation steps — user steps run inline, and each run of
+   `role="root"` steps is delegated to a companion `NN-<pkg>-rN.root.sh` via
+   `$SUDO bash "$HERE/…"` (the CWD is inherited, so interleaved user/root
+   sequences keep their order);
 5. **record** `NAME ok` in the history file.
 
-**Orchestrator** (`build.sh`) reads `manifest.txt`, tracks which packages are
-ready (all their in-closure build-time deps done), and runs them concurrently,
-distributing a budget of `nproc * (1 + OVERCOMMIT/100)` build jobs across the
-ready packages — minimum **2 jobs** per package, and a **lone** ready package
-gets **all** the budget. Each job is launched with `MAKEFLAGS="-j$t"` and
-`NINJAJOBS="$t"` so the package's own `make`/`ninja` pick up the job count.
+**Companion root scripts** (`NN-<pkg>-rN.root.sh`, mode `755`) hold one run of
+consecutive `role="root"` steps, verbatim — multi-line `for`/`if`/`while` blocks
+carry over unchanged, with **no** `$SUDO` prefix and **no** heredoc. They are
+launched by the main script via `$SUDO bash "$HERE/<script>"`.
+
+### `blfs-dep run <folder>`
+
+Build a `gen` folder's packages **in parallel**, inside the chroot/sandbox.
+The runner is implemented in Rust: it reads `plan.json`, starts each package as
+soon as all of its in-closure build-time dependencies are done (a *build queue*),
+and distributes a budget of `nproc * (1 + overcommit/100)` build jobs (minimum
+**2**) across the ready packages — a **lone** ready package takes the **whole**
+budget, and the split is recomputed every round so a single unblocked package
+gets all the cores. Each job is launched with `MAKEFLAGS="-j<n>"` and
+`NINJAJOBS="<n>"` so the package's own `make`/`ninja` pick up the job count.
+Manual packages are skipped, and a failed package blocks its dependents (reported
+as *stuck*).
+
+> **This executes the generated scripts — run it only inside the target
+> chroot/sandbox**, never on the host.
 
 | Flag | Meaning | Default |
 | --- | --- | --- |
@@ -187,27 +207,28 @@ Behaviour details:
 
 > **Sibling files (`../patch`, …).** The book references patches and extra
 > archives relative to the extracted directory (`../foo.patch`). Because
-> extraction happens in `$BUILD_DIR`, those sibling files must be present in
-> `$BUILD_DIR`. The classic all-in-one LFS layout (tarballs, patches and build
-> all in `/sources`) is the simplest fit: generate with
-> `--build-dir /sources`.
+> extraction happens in `$BUILD_DIR`, the main script copies any
+> `../`-referenced files from `$SOURCES_DIR` into `$BUILD_DIR` before the
+> build steps (only files that actually exist are copied, so it is safe for
+> books whose patches live elsewhere). `$SOURCES_DIR` is left untouched — it
+> may be a network mount or archive.
 
 > **Note**: the generated scripts are *output only* — this tool never executes
-> them. Run them yourself inside your chroot/sandbox; to just parse-check
-> locally: `bash -n output/build-xorg-server-systemd/build.sh`.
+> them. Build inside the chroot/sandbox with `blfs-dep run <folder>`; to just
+> parse-check locally: `bash -n output/build-xorg-server-systemd/*.sh`.
 
 ```sh
 blfs-dep gen xorg-server
 # wrote output/build-xorg-server-systemd (247 packages in build order, revision: systemd)
+#   247 main scripts, 180 root scripts, manifest.txt, plan.json
 # note: assuming already installed: binutils, gcc, glibc, …
 
 blfs-dep gen xorg-server --revision sysv          # output/build-xorg-server-sysv/
 blfs-dep gen xorg-server --single                 # target only
-blfs-dep gen xorg-server --build-dir /sources     # classic all-in-/sources layout
 blfs-dep gen xorg-server --no-checksums           # book without MD5s (e.g. GLaFS)
 
 # …then, inside the chroot/sandbox:
-#   cd output/build-xorg-server-systemd && ./build.sh
+#   blfs-dep run output/build-xorg-server-systemd
 ```
 
 ## Output files
@@ -223,8 +244,7 @@ created if missing):
 | `<package>.tree.json` | `tree` | Nested JSON dependency tree |
 | `<package>.mmd` | `tree` | Mermaid flowchart of one package's subtree |
 | `graph.mmd` | `graph` | Mermaid flowchart of the whole book |
-| `build-<package>.sh` | `gen` | Build script (shell) for the package closure |
-| `build-<package>.json` | `gen` | Build plan (JSON) for the package closure |
+| `build-<package>-<revision>/` | `gen` | Folder: per-package main + root scripts, `manifest.txt`, `plan.json` |
 
 The JSON files are plain, stable data (lowercase level names, `null`/absent
 fields for missing values) — easy to consume with `jq`, Python, or your own
@@ -281,7 +301,7 @@ graph.write_json(std::path::Path::new("output"))?;
 ## Development
 
 ```sh
-cargo test                 # 62 tests (models, entities, parser, graph, viz, build, render, CLI)
+cargo test                 # 77 tests (models, entities, parser, graph, viz, build, render, runner, CLI)
 cargo clippy --all-targets # lint
 ```
 

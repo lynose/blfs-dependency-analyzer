@@ -5,7 +5,7 @@ use clap::{Parser, Subcommand};
 use blfs_dependency_analyzer::build::{BuildPlan, GenOptions};
 use blfs_dependency_analyzer::graph::DependencyGraph;
 use blfs_dependency_analyzer::models::Level;
-use blfs_dependency_analyzer::{parser, render, viz};
+use blfs_dependency_analyzer::{parser, render, runner, viz};
 
 #[derive(Parser)]
 #[command(
@@ -77,6 +77,12 @@ enum Cmd {
         /// Extra build jobs over the core count, in percent
         #[arg(long, default_value = "20")]
         overcommit: u32,
+    },
+    /// Build a generated plan folder's packages in parallel (run inside the
+    /// chroot/sandbox — this executes the package scripts)
+    Run {
+        /// The `gen` folder (e.g. output/build-xorg-server-systemd)
+        folder: PathBuf,
     },
 }
 
@@ -219,23 +225,28 @@ fn run(cli: &Cli) -> Result<(), String> {
             std::fs::create_dir_all(&dir)
                 .map_err(|e| format!("creating {}: {e}", dir.display()))?;
 
-            // Per-package scripts, named in build order (dependencies first).
+            // Per-package main scripts + their companion root scripts, named in
+            // build order (dependencies first).
+            let mut root_total = 0usize;
             for (i, pb) in plan.packages.iter().enumerate() {
                 let script_name = format!("{:02}-{}.sh", i + 1, pb.name);
                 let path = dir.join(&script_name);
                 let sh = render::render_package_shell(&plan, pb);
                 std::fs::write(&path, sh).map_err(|e| format!("writing {path:?}: {e}"))?;
                 chmod_exec(&path)?;
+
+                for (root_name, root_sh) in render::render_package_root_scripts(&plan, pb) {
+                    let root_path = dir.join(&root_name);
+                    std::fs::write(&root_path, root_sh)
+                        .map_err(|e| format!("writing {root_path:?}: {e}"))?;
+                    chmod_exec(&root_path)?;
+                    root_total += 1;
+                }
             }
 
             let manifest = dir.join("manifest.txt");
             std::fs::write(&manifest, render::render_manifest(&plan))
                 .map_err(|e| format!("writing {manifest:?}: {e}"))?;
-
-            let orchestrator = dir.join("build.sh");
-            std::fs::write(&orchestrator, render::render_orchestrator(&plan))
-                .map_err(|e| format!("writing {orchestrator:?}: {e}"))?;
-            chmod_exec(&orchestrator)?;
 
             let json_path = write_json(&dir, "plan.json", &plan)?;
 
@@ -246,9 +257,13 @@ fn run(cli: &Cli) -> Result<(), String> {
                 revision
             );
             println!(
-                "  {} scripts, manifest.txt, build.sh, {}",
+                "  {} main scripts, {root_total} root scripts, manifest.txt, {}",
                 plan.packages.len(),
                 json_path.display()
+            );
+            println!(
+                "  build inside the chroot with: blfs-dep run {}",
+                dir.display()
             );
             if !plan.assumed_present.is_empty() {
                 println!(
@@ -268,6 +283,10 @@ fn run(cli: &Cli) -> Result<(), String> {
                     manual.join(", ")
                 );
             }
+        }
+        Cmd::Run { folder } => {
+            let runner = runner::Runner::from_folder(folder)?;
+            runner.run(folder)?;
         }
     }
 
