@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
@@ -36,9 +37,18 @@ impl Entities {
         Self { map }
     }
 
-    /// Merge `other` into `self` (entries of `other` win).
+    /// Merge `other` into `self` (entries of `other` win), except that a
+    /// self-referential placeholder (`<!ENTITY x "&x;">`) does not replace an
+    /// existing entry: some book pages (e.g. the KF6 intro) define such
+    /// placeholders while the real values live in the `.ent` files.
     pub fn extend(&mut self, other: Self) {
-        self.map.extend(other.map);
+        for (name, value) in other.map {
+            let is_selfref_placeholder = value == format!("&{name};");
+            if is_selfref_placeholder && self.map.contains_key(&name) {
+                continue;
+            }
+            self.map.insert(name, value);
+        }
     }
 
     /// Look up a plain entity value (unresolved).
@@ -88,10 +98,19 @@ impl Entities {
     }
 
     /// Resolve the MD5 checksum of `pkg` via its `{pkg}-md5sum` entity.
+    /// Values that are not a valid MD5 (32 hex digits) are treated as
+    /// absent — some book pages define self-referential placeholder
+    /// entities like `<!ENTITY PyYAML-md5sum "&PyYAML-md5sum;">`, which
+    /// must not pretend to verify anything.
     pub fn md5sum_of(&self, pkg: &str) -> Option<String> {
         self.resolved(&format!("{pkg}-md5sum"), 0)
             .map(|v| v.trim().to_string())
-            .filter(|v| !v.is_empty())
+            .filter(|v| !v.is_empty() && Self::is_md5(v))
+    }
+
+    /// `true` when `value` is a valid MD5 checksum (32 hex digits).
+    pub fn is_md5(value: &str) -> bool {
+        value.len() == 32 && value.bytes().all(|b| b.is_ascii_hexdigit())
     }
 
     /// Resolve the human-readable size of `pkg` via its `{pkg}-size` entity.
@@ -123,6 +142,43 @@ impl Entities {
         }
         out.push_str(&text[last..]);
         out
+    }
+
+    /// Replace every `&name;` reference in `text` whose entity value expands
+    /// to markup containing a `<screen>` element.
+    ///
+    /// The BLFS book hides whole build commands in such entities (e.g.
+    /// `&build-wheel;` in `general.ent` expands to
+    /// `<screen><userinput>pip3 wheel …</userinput></screen>`). As raw XML
+    /// the parser would see the reference as plain text and lose the command,
+    /// so they are expanded here, before parsing.
+    pub fn expand_markup_entities<'a>(&self, text: &'a str) -> Cow<'a, str> {
+        let re = entity_ref_re();
+        let mut out: Option<String> = None;
+        let mut last = 0usize;
+        for caps in re.captures_iter(text) {
+            let Some(m) = caps.get(0) else { continue };
+            let Some(value) = self.get(&caps[1]) else {
+                continue;
+            };
+            if !value.contains("<screen>") {
+                continue;
+            }
+            let expanded = self
+                .resolved(&caps[1], 0)
+                .unwrap_or_else(|| value.to_string());
+            let o = out.get_or_insert_with(|| String::with_capacity(text.len() * 2));
+            o.push_str(&text[last..m.start()]);
+            o.push_str(&expanded);
+            last = m.end();
+        }
+        match out {
+            Some(mut o) => {
+                o.push_str(&text[last..]);
+                Cow::Owned(o)
+            }
+            None => Cow::Borrowed(text),
+        }
     }
 
     /// `true` when `text` still contains `entity` references that this
@@ -240,6 +296,62 @@ mod tests {
         // Unknown references survive; text without references is unchanged.
         assert_eq!(e.resolve_text("echo &nope; x"), "echo &nope; x");
         assert_eq!(e.resolve_text("plain text"), "plain text");
+    }
+
+    #[test]
+    fn extend_keeps_real_value_over_selfref_placeholder() {
+        let mut base =
+            Entities::from_text(r#"<!ENTITY kf6-download-http "https://example.org/kf6">"#);
+        // A page-level self-referential placeholder must not shadow the real value.
+        base.extend(Entities::from_text(
+            r#"<!ENTITY kf6-download-http "&kf6-download-http;">"#,
+        ));
+        assert_eq!(
+            base.get("kf6-download-http"),
+            Some("https://example.org/kf6")
+        );
+        // ...but a placeholder with no other definition is kept (it resolves to itself).
+        let mut alone = Entities::default();
+        alone.extend(Entities::from_text(r#"<!ENTITY x "&x;">"#));
+        assert_eq!(alone.get("x"), Some("&x;"));
+        // Normal entries still override.
+        base.extend(Entities::from_text(r#"<!ENTITY other "new">"#));
+        assert_eq!(base.get("other"), Some("new"));
+    }
+
+    #[test]
+    fn md5sum_of_rejects_non_checksum_values() {
+        let e = Entities::from_text(
+            r#"<!ENTITY good-md5sum "bbae291f5e85ca0e4ab07a539b8e8af6">
+               <!ENTITY selfref-md5sum "&selfref-md5sum;">
+               <!ENTITY short-md5sum "bbae291f">
+               <!ENTITY empty-md5sum " ">"#,
+        );
+        assert_eq!(
+            e.md5sum_of("good"),
+            Some("bbae291f5e85ca0e4ab07a539b8e8af6".into())
+        );
+        assert_eq!(e.md5sum_of("selfref"), None);
+        assert_eq!(e.md5sum_of("short"), None);
+        assert_eq!(e.md5sum_of("empty"), None);
+        assert_eq!(e.md5sum_of("missing"), None);
+    }
+
+    #[test]
+    fn expand_markup_entities_replaces_screen_valued_refs() {
+        let e = Entities::from_text(
+            r#"<!ENTITY build-wheel-cmd "pip3 wheel -w dist">
+               <!ENTITY build-wheel "<screen><userinput>&build-wheel-cmd; $PWD</userinput></screen>">
+               <!ENTITY plain "just text">"#,
+        );
+        // Only the `<screen>`-valued entity is expanded; plain ones are kept.
+        let out = e.expand_markup_entities("pre &build-wheel; post &plain; end");
+        assert_eq!(
+            out,
+            "pre <screen><userinput>pip3 wheel -w dist $PWD</userinput></screen> post &plain; end"
+        );
+        // Text without any markup-valued reference is borrowed unchanged.
+        assert!(e.expand_markup_entities("nothing here").len() == "nothing here".len());
     }
 
     #[test]

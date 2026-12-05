@@ -83,6 +83,24 @@ fn emission_plan(index: usize, pkg: &PackageBuild) -> Vec<Emit<'_>> {
     plan
 }
 
+/// The root directory a source archive extracts into: the filename without
+/// its archive extension (`Archive-Zip-1.68.tar.gz` → `Archive-Zip-1.68`).
+/// This is the ground truth for what `tar` creates, and it differs from
+/// `{name}-{version}` for Perl modules (CPAN naming), Python modules (PyPI
+/// naming) and upstream tarballs like `httpd-2.4.71`.
+fn archive_stem(filename: &str) -> String {
+    const EXTS: [&str; 7] = [
+        ".tar.gz", ".tar.xz", ".tar.bz2", ".tar.zst", ".tgz", ".tar", ".zip",
+    ];
+    let lower = filename.to_ascii_lowercase();
+    for ext in EXTS {
+        if lower.len() > ext.len() && lower.ends_with(ext) {
+            return filename[..filename.len() - ext.len()].to_string();
+        }
+    }
+    filename.to_string()
+}
+
 /// 0-based position of `pkg` within the plan (its build-order index).
 fn script_index(plan: &BuildPlan, pkg: &PackageBuild) -> usize {
     plan.packages
@@ -151,6 +169,17 @@ pub fn render_package_shell(plan: &BuildPlan, pkg: &PackageBuild) -> String {
     } else {
         o.push_str(&format!("NAME=\"{}-${{VERSION}}\"\n", name));
     }
+    // The directory `tar` extracts the archive into. Derived from the archive
+    // filename when known (the tarball root need not be `{name}-{version}` —
+    // e.g. Perl modules extract to `Archive-Zip-1.68`, Python modules to a
+    // lower-cased `pyyaml-6.0.4`); falls back to `$NAME`.
+    let src_dir = pkg
+        .download
+        .as_ref()
+        .and_then(|d| d.filename.as_deref())
+        .map(archive_stem)
+        .unwrap_or_else(|| "$NAME".to_string());
+    o.push_str(&format!("SRC_DIR=\"{src_dir}\"\n"));
     o.push_str("HERE=\"$(cd \"$(dirname \"${BASH_SOURCE[0]}\")\" && pwd)\"\n");
 
     if let Some(dl) = &pkg.download {
@@ -219,9 +248,9 @@ pub fn render_package_shell(plan: &BuildPlan, pkg: &PackageBuild) -> String {
     o.push_str("# --- extract ---\n");
     o.push_str("if [ -n \"$URL\" ]; then\n");
     o.push_str("    mkdir -p \"$BUILD_DIR\"\n");
-    o.push_str("    rm -rf \"$BUILD_DIR/$NAME\"\n");
+    o.push_str("    rm -rf \"$BUILD_DIR/$SRC_DIR\"\n");
     o.push_str("    tar -xf \"$SOURCES_DIR/$FILE\" -C \"$BUILD_DIR\"\n");
-    o.push_str("    cd \"$BUILD_DIR/$NAME\"\n");
+    o.push_str("    cd \"$BUILD_DIR/$SRC_DIR\"\n");
     let refs = referenced_source_files(&pkg.steps);
     if !refs.is_empty() {
         o.push_str(
@@ -234,7 +263,7 @@ pub fn render_package_shell(plan: &BuildPlan, pkg: &PackageBuild) -> String {
         o.push_str("    done\n");
     }
     o.push_str("else\n");
-    o.push_str("    cd \"$SOURCES_DIR/$NAME\"\n");
+    o.push_str("    cd \"$SOURCES_DIR/$SRC_DIR\"\n");
     o.push_str("fi\n");
 
     o.push('\n');
@@ -451,7 +480,10 @@ mod tests {
         assert!(sh.contains("md5 still wrong"));
         // extract
         assert!(sh.contains("tar -xf \"$SOURCES_DIR/$FILE\" -C \"$BUILD_DIR\""));
-        assert!(sh.contains("cd \"$BUILD_DIR/$NAME\""));
+        // the extraction dir comes from the archive filename stem, not $NAME
+        assert!(sh.contains("SRC_DIR=\"base-1.0\""));
+        assert!(sh.contains("cd \"$BUILD_DIR/$SRC_DIR\""));
+        assert!(sh.contains("rm -rf \"$BUILD_DIR/$SRC_DIR\""));
         // user steps inline (no prefix)
         assert!(sh.contains("# (build)\nmake &&\nmake check"));
         // root steps delegated to a companion root script (invoked via $SUDO)
@@ -463,6 +495,29 @@ mod tests {
         assert!(sh.contains("substitute the placeholder above and run it manually"));
         // record success
         assert!(sh.contains("echo \"$NAME ok\" >> \"$HISTORY_FILE\""));
+    }
+
+    #[test]
+    fn source_dir_falls_back_to_name_without_a_filename() {
+        let sh = render_package_shell(&plan(), &plan().packages[1]); // "top": no download
+        assert!(sh.contains("SRC_DIR=\"$NAME\""));
+        assert!(sh.contains("cd \"$BUILD_DIR/$SRC_DIR\""));
+    }
+
+    #[test]
+    fn archive_stem_strips_known_extensions() {
+        assert_eq!(archive_stem("Archive-Zip-1.68.tar.gz"), "Archive-Zip-1.68");
+        assert_eq!(archive_stem("pyyaml-6.0.4.tar.gz"), "pyyaml-6.0.4");
+        assert_eq!(
+            archive_stem("xorg-server-21.1.26.tar.xz"),
+            "xorg-server-21.1.26"
+        );
+        assert_eq!(archive_stem("foo-1.0.tar.bz2"), "foo-1.0");
+        assert_eq!(archive_stem("foo-1.0.tgz"), "foo-1.0");
+        assert_eq!(archive_stem("foo-1.0.zip"), "foo-1.0");
+        assert_eq!(archive_stem("foo-1.0.tar"), "foo-1.0");
+        // Unknown extensions are kept verbatim.
+        assert_eq!(archive_stem("foo-1.0.rock"), "foo-1.0.rock");
     }
 
     #[test]

@@ -14,27 +14,68 @@ pub fn parse_file(path: &Path) -> Result<Vec<Package>, String> {
     parse_bytes(&data, path)
 }
 
+/// Maximum depth for following `<xi:include>` fragments.
+const MAX_INCLUDE_DEPTH: usize = 4;
+
+/// Mutable event-loop state. Shared when following `<xi:include>` fragments:
+/// a fragment's `<screen>` blocks belong to the package that includes them
+/// (the BLFS Perl-module pages keep their installation instructions in a
+/// shared `xincludes/perl-standard-install.xml`).
+#[derive(Default)]
+struct ParseState {
+    packages: Vec<Package>,
+    pkg_stack: Vec<Package>,
+    /// One entry per open `<sect2>`: `true` when it had an `id` and thus
+    /// pushed a package onto `pkg_stack`.
+    sect2_has_pkg: Vec<bool>,
+    /// `Some(level)` when inside a `<para role="...">`.
+    para_roles: Vec<Option<Level>>,
+    /// `Some(revision)` when inside a `<phrase revision="...">`.
+    revisions: Vec<Option<String>>,
+    /// Stack of `true` when inside a `<sect2|sect3 role="installation">`.
+    in_installation: Vec<bool>,
+    /// The currently captured `<screen>` (only inside an installation section),
+    /// `None` when outside any `<screen>`.
+    screen: Option<(Option<String>, Role)>,
+    /// Accumulates command text while inside `<userinput>`.
+    userinput: Option<String>,
+    /// `remap` attribute of the current `<userinput>` (decides the step kind).
+    pending_remap: Option<String>,
+    /// Whether the captured command contains a `<replaceable>` placeholder.
+    has_placeholder: bool,
+}
+
+/// One package shell, ready to be pushed on the stack.
+fn new_package(id: String, path: &Path) -> Package {
+    Package {
+        name: id,
+        version: None,
+        source: path.to_string_lossy().into_owned(),
+        dependencies: Vec::new(),
+        installation: Vec::new(),
+        download: None,
+    }
+}
+
 /// Parse package sections from already-read XML bytes.
 fn parse_bytes(data: &[u8], path: &Path) -> Result<Vec<Package>, String> {
-    let mut reader = Reader::from_reader(data);
+    let mut state = ParseState::default();
+    run_events(data, path, &mut state, 0)?;
+    if !state.pkg_stack.is_empty() {
+        // Unbalanced markup: keep what we have rather than failing.
+        state.packages.extend(state.pkg_stack.drain(..).rev());
+    }
+    Ok(state.packages)
+}
 
-    let mut packages: Vec<Package> = Vec::new();
-    let mut pkg_stack: Vec<Package> = Vec::new();
-    // `Some(level)` when inside a `<para role="...">`.
-    let mut para_roles: Vec<Option<Level>> = Vec::new();
-    // `Some(revision)` when inside a `<phrase revision="...">`.
-    let mut revisions: Vec<Option<String>> = Vec::new();
-    // Stack of `true` when inside a `<sect2 role="installation">`.
-    let mut in_installation: Vec<bool> = Vec::new();
-    // The currently captured `<screen>` (only inside an installation section),
-    // `None` when outside any `<screen>`.
-    let mut screen: Option<(Option<String>, Role)> = None;
-    // Accumulates command text while inside `<userinput>`.
-    let mut userinput: Option<String> = None;
-    // `remap` attribute of the current `<userinput>` (decides the step kind).
-    let mut pending_remap: Option<String> = None;
-    // Whether the captured command contains a `<replaceable>` placeholder.
-    let mut has_placeholder = false;
+/// Stream one XML document's events into `state`.
+fn run_events(
+    data: &[u8],
+    path: &Path,
+    state: &mut ParseState,
+    depth: usize,
+) -> Result<(), String> {
+    let mut reader = Reader::from_reader(data);
 
     let mut buf = Vec::new();
     loop {
@@ -45,59 +86,83 @@ fn parse_bytes(data: &[u8], path: &Path) -> Result<Vec<Package>, String> {
             Event::Start(e) => match e.local_name().as_ref() {
                 "sect1" => {
                     if let Some(id) = attr(&e, "id") {
-                        pkg_stack.push(Package {
-                            name: id,
-                            version: None,
-                            source: path.to_string_lossy().into_owned(),
-                            dependencies: Vec::new(),
-                            installation: Vec::new(),
-                            download: None,
-                        });
+                        state.pkg_stack.push(new_package(id, path));
                     }
                 }
                 "sect2" => {
-                    in_installation.push(attr(&e, "role").is_some_and(|r| r == "installation"));
+                    state
+                        .in_installation
+                        .push(attr(&e, "role").is_some_and(|r| r == "installation"));
+                    // A `<sect2 id=...>` is a package too: the Perl and Python
+                    // module pages (and a few Xorg helpers) document their
+                    // packages at the sect2 level.
+                    let has_id = attr(&e, "id").is_some();
+                    state.sect2_has_pkg.push(has_id);
+                    if let Some(id) = attr(&e, "id") {
+                        state.pkg_stack.push(new_package(id, path));
+                    }
                 }
-                "para" => para_roles.push(attr(&e, "role").and_then(|r| Level::parse(&r))),
+                "sect3" => {
+                    // Perl/Python module installation steps live in a
+                    // `<sect3 role="installation">` inside the package sect2.
+                    state
+                        .in_installation
+                        .push(attr(&e, "role").is_some_and(|r| r == "installation"));
+                }
+                "include" => follow_xinclude(&e, path, state, depth),
+                "para" => state
+                    .para_roles
+                    .push(attr(&e, "role").and_then(|r| Level::parse(&r))),
                 "phrase" => {
                     let rev = attr(&e, "revision");
-                    revisions.push(rev);
+                    state.revisions.push(rev);
                 }
                 "screen" => {
-                    if in_install_section(&in_installation) {
+                    if in_install_section(&state.in_installation) {
                         let role = if attr(&e, "role").is_some_and(|r| r == "root") {
                             Role::Root
                         } else {
                             Role::User
                         };
-                        screen = Some((attr(&e, "revision"), role));
+                        state.screen = Some((attr(&e, "revision"), role));
                     }
                 }
                 "userinput" => {
-                    if screen.is_some() {
-                        pending_remap = attr(&e, "remap");
-                        userinput = Some(String::new());
+                    if state.screen.is_some() {
+                        state.pending_remap = attr(&e, "remap");
+                        state.userinput = Some(String::new());
                     }
                 }
                 "replaceable" => {
-                    if userinput.is_some() {
-                        has_placeholder = true;
+                    if state.userinput.is_some() {
+                        state.has_placeholder = true;
                     }
                 }
                 "xref" | "link" => {
-                    capture_dep(&mut pkg_stack, &para_roles, &revisions, &e);
+                    capture_dep(
+                        &mut state.pkg_stack,
+                        &state.para_roles,
+                        &state.revisions,
+                        &e,
+                    );
                 }
                 _ => {}
             },
             // Self-closing tags (`<xref linkend="..."/>`) arrive as `Empty`.
             Event::Empty(e) => match e.local_name().as_ref() {
                 "xref" | "link" => {
-                    capture_dep(&mut pkg_stack, &para_roles, &revisions, &e);
+                    capture_dep(
+                        &mut state.pkg_stack,
+                        &state.para_roles,
+                        &state.revisions,
+                        &e,
+                    );
                 }
+                "include" => follow_xinclude(&e, path, state, depth),
                 _ => {}
             },
             Event::Text(t) => {
-                if let Some(text) = userinput.as_mut() {
+                if let Some(text) = state.userinput.as_mut() {
                     text.push_str(t.as_ref());
                 }
             }
@@ -106,40 +171,48 @@ fn parse_bytes(data: &[u8], path: &Path) -> Result<Vec<Package>, String> {
             // general entities (`&xorg-server-version;`) intact for the
             // post-pass resolution via `Entities`.
             Event::GeneralRef(g) => {
-                if let Some(text) = userinput.as_mut() {
+                if let Some(text) = state.userinput.as_mut() {
                     push_entity_ref(text, &g.into_inner());
                 }
             }
             Event::End(e) => match e.local_name().as_ref() {
                 "sect1" => {
-                    if let Some(pkg) = pkg_stack.pop() {
-                        packages.push(pkg);
+                    if let Some(pkg) = state.pkg_stack.pop() {
+                        state.packages.push(pkg);
                     }
                 }
                 "sect2" => {
-                    in_installation.pop();
+                    state.in_installation.pop();
+                    if state.sect2_has_pkg.pop().unwrap_or(false)
+                        && let Some(pkg) = state.pkg_stack.pop()
+                    {
+                        state.packages.push(pkg);
+                    }
+                }
+                "sect3" => {
+                    state.in_installation.pop();
                 }
                 "para" => {
-                    para_roles.pop();
+                    state.para_roles.pop();
                 }
                 "phrase" => {
-                    revisions.pop();
+                    state.revisions.pop();
                 }
                 "screen" => {
-                    if let Some((revision, role)) = screen.take()
-                        && let Some(cmd) = userinput.take()
-                        && let Some(pkg) = pkg_stack.last_mut()
+                    if let Some((revision, role)) = state.screen.take()
+                        && let Some(cmd) = state.userinput.take()
+                        && let Some(pkg) = state.pkg_stack.last_mut()
                     {
-                        let kind = StepKind::from_remap(pending_remap.as_deref());
-                        pending_remap = None;
+                        let kind = StepKind::from_remap(state.pending_remap.as_deref());
+                        state.pending_remap = None;
                         pkg.installation.push(BuildStep {
                             revision,
                             role,
                             kind,
                             command: cmd.trim().to_string(),
-                            manual: has_placeholder,
+                            manual: state.has_placeholder,
                         });
-                        has_placeholder = false;
+                        state.has_placeholder = false;
                     }
                 }
                 _ => {}
@@ -149,12 +222,33 @@ fn parse_bytes(data: &[u8], path: &Path) -> Result<Vec<Package>, String> {
         }
         buf.clear();
     }
+    Ok(())
+}
 
-    if !pkg_stack.is_empty() {
-        // Unbalanced markup: keep what we have rather than failing.
-        packages.extend(pkg_stack.into_iter().rev());
+/// Follow an `<xi:include href="...">` while inside an installation section.
+///
+/// The book reuses standard installation instructions via XInclude (e.g. all
+/// Perl-module pages include `xincludes/perl-standard-install.xml`, whose
+/// `<screen>` blocks are the modules' actual build steps). The include is
+/// only followed in an installation context, depth-limited; unreadable
+/// targets are skipped (the content sections' includes are irrelevant here).
+fn follow_xinclude(
+    e: &quick_xml::events::BytesStart,
+    path: &Path,
+    state: &mut ParseState,
+    depth: usize,
+) {
+    if depth >= MAX_INCLUDE_DEPTH || !in_install_section(&state.in_installation) {
+        return;
     }
-    Ok(packages)
+    let Some(href) = attr(e, "href") else { return };
+    let Some(dir) = path.parent() else { return };
+    // `..` components in the href are resolved by the OS when reading.
+    let target = dir.join(href);
+    let Ok(data) = fs::read(&target) else { return };
+    if let Err(err) = run_events(&data, &target, state, depth + 1) {
+        eprintln!("warning: xi:include {}: {err}", target.display());
+    }
 }
 
 /// Walk the book and parse every XML file. Files that fail to parse are
@@ -173,9 +267,18 @@ pub fn parse_book(book: &Path) -> Result<Vec<Package>, String> {
             continue;
         };
         // Merge the file's own DOCTYPE entities (per-file versions, etc.).
-        entities.extend(Entities::from_text(&String::from_utf8_lossy(&data)));
-        match parse_bytes(&data, &file) {
-            Ok(pkgs) => packages.extend(pkgs),
+        let text = String::from_utf8_lossy(&data);
+        let file_entities = Entities::from_text(&text);
+        entities.extend(file_entities.clone());
+        // Expand entity references whose value is markup containing a
+        // `<screen>` element (e.g. BLFS's `&build-wheel;`): as raw XML the
+        // parser would see them as plain text and lose the build command.
+        let expanded = entities.expand_markup_entities(&text);
+        match parse_bytes(expanded.as_bytes(), &file) {
+            Ok(mut pkgs) => {
+                attach_file_local_download(&mut pkgs, &file_entities, &entities);
+                packages.extend(pkgs);
+            }
             Err(e) => failed.push((file, e)),
         }
     }
@@ -213,6 +316,45 @@ pub fn parse_book(book: &Path) -> Result<Vec<Package>, String> {
     }
 
     Ok(packages)
+}
+
+/// Perl-module corner case: the BLFS Perl-module pages define their download
+/// info in file-local DOCTYPE entities (`my-download-http`, `my-md5sum`)
+/// instead of the `{pkg}-download-http` naming convention, so lookup by
+/// package name finds nothing. When a file defines exactly one package and a
+/// file-local `my-download-http`, use it as that package's download info
+/// (resolved against the full entity table, so `&perl_authors;` and the
+/// CPAN-name version entities resolve too).
+fn attach_file_local_download(pkgs: &mut [Package], file_entities: &Entities, entities: &Entities) {
+    if pkgs.len() != 1 {
+        return;
+    }
+    let Some(raw) = file_entities.get("my-download-http") else {
+        return;
+    };
+    let pkg = &mut pkgs[0];
+    if pkg.download.as_ref().and_then(|d| d.url.as_ref()).is_some() {
+        return;
+    }
+    let url = entities.resolve_text(raw).trim().to_string();
+    if url.is_empty() {
+        return;
+    }
+    let md5sum = file_entities
+        .get("my-md5sum")
+        .map(|v| entities.resolve_text(v).trim().to_string())
+        .filter(|v| Entities::is_md5(v));
+    let filename = url
+        .rsplit('/')
+        .next()
+        .filter(|f| !f.is_empty())
+        .map(String::from);
+    pkg.download = Some(crate::models::Download {
+        url: Some(url),
+        md5sum,
+        filename,
+        size: None,
+    });
 }
 
 /// Record an `<xref>`/`<link>` dependency, if one is in context.
@@ -304,9 +446,14 @@ fn walk_xml_files(dir: &Path) -> Vec<PathBuf> {
         let path = entry.path();
         if path.is_dir() {
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
-            // `.git` and the book's `archive/` (superseded packages) are not
-            // part of the current book and would shadow current versions.
-            if name.as_deref() == Some(".git") || name.as_deref() == Some("archive") {
+            // `.git`, the book's `archive/` (superseded packages) and
+            // `template/` (contributor scaffolding whose dependency xrefs are
+            // placeholders like `BLFS_DEPENDENCY`) are not part of the current
+            // book and would shadow current versions / add phantom entries.
+            if matches!(
+                name.as_deref(),
+                Some(".git") | Some("archive") | Some("template")
+            ) {
                 continue;
             }
             out.extend(walk_xml_files(&path));
@@ -467,6 +614,233 @@ EOF</userinput></screen>
     fn parse_file_missing_file_is_an_error() {
         let result = parse_file(Path::new("/nonexistent/blfs-file.xml"));
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn sect2_with_id_is_captured_as_package() {
+        // Perl/Python module pages document their package at the sect2 level,
+        // with the installation steps in a nested sect3.
+        let xml = r#"<sect1 id="parent">
+  <para role="required"><xref linkend="other"/></para>
+  <sect2 id="child-module" xreflabel="Child-1.0;">
+    <para role="required"><xref linkend="sibling"/></para>
+    <sect3 role="installation">
+      <screen><userinput>perl Makefile.PL &amp;&amp;
+make</userinput></screen>
+      <screen role="root"><userinput>make install</userinput></screen>
+    </sect3>
+  </sect2>
+  <sect2 role="contents">
+    <screen><userinput>ignored: no id, not installation</userinput></screen>
+  </sect2>
+</sect1>"#;
+        let pkgs = parse_bytes(xml.as_bytes(), Path::new("t.xml")).unwrap();
+        assert_eq!(pkgs.len(), 2);
+
+        let child = pkgs.iter().find(|p| p.name == "child-module").unwrap();
+        assert_eq!(child.dependencies.len(), 1);
+        assert_eq!(child.dependencies[0].package, "sibling");
+        assert_eq!(child.installation.len(), 2);
+        assert_eq!(child.installation[0].command, "perl Makefile.PL &&\nmake");
+        assert_eq!(child.installation[0].role, Role::User);
+        assert_eq!(child.installation[1].role, Role::Root);
+
+        // The parent sect1 keeps its own dependency and gains no steps.
+        let parent = pkgs.iter().find(|p| p.name == "parent").unwrap();
+        assert_eq!(parent.dependencies.len(), 1);
+        assert_eq!(parent.dependencies[0].package, "other");
+        assert!(parent.installation.is_empty());
+    }
+
+    #[test]
+    fn xi_include_in_installation_pulls_in_steps() {
+        let dir = std::env::temp_dir().join(format!("blfs-xinclude-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("sub")).unwrap();
+        fs::create_dir_all(dir.join("xincludes")).unwrap();
+        fs::write(
+            dir.join("xincludes").join("perl-standard-install.xml"),
+            r#"<?xml version="1.0"?>
+<para>
+  <screen><userinput>perl Makefile.PL &amp;&amp;
+make</userinput></screen>
+  <screen role="root"><userinput>make install</userinput></screen>
+</para>"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.join("sub").join("mod.xml"),
+            r#"<?xml version="1.0"?>
+<sect2 id="perl-foo" xreflabel="Foo-1.0;">
+  <sect3 role="installation">
+    <xi:include xmlns:xi="http://www.w3.org/2001/XInclude"
+                href="../xincludes/perl-standard-install.xml"/>
+  </sect3>
+</sect2>"#,
+        )
+        .unwrap();
+
+        let pkgs = parse_file(&dir.join("sub").join("mod.xml")).unwrap();
+        let _ = fs::remove_dir_all(&dir);
+
+        assert_eq!(pkgs.len(), 1);
+        assert_eq!(pkgs[0].name, "perl-foo");
+        let cmds: Vec<&str> = pkgs[0]
+            .installation
+            .iter()
+            .map(|s| s.command.as_str())
+            .collect();
+        assert_eq!(cmds, vec!["perl Makefile.PL &&\nmake", "make install"]);
+        assert_eq!(pkgs[0].installation[1].role, Role::Root);
+    }
+
+    #[test]
+    fn xi_include_outside_installation_is_ignored() {
+        let dir = std::env::temp_dir().join(format!("blfs-xinclude-ignore-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("inc.xml"),
+            r#"<para><screen><userinput>should not be captured</userinput></screen></para>"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.join("mod.xml"),
+            r#"<sect1 id="foo">
+  <para role="required"><xi:include xmlns:xi="http://www.w3.org/2001/XInclude" href="inc.xml"/></para>
+  <sect2 role="contents"><para>text</para></sect2>
+</sect1>"#,
+        )
+        .unwrap();
+
+        let pkgs = parse_file(&dir.join("mod.xml")).unwrap();
+        let _ = fs::remove_dir_all(&dir);
+
+        assert_eq!(pkgs.len(), 1);
+        assert!(pkgs[0].installation.is_empty());
+    }
+
+    #[test]
+    fn markup_entity_expansion_captures_screen_steps() {
+        // BLFS hides whole build commands in entities whose value is a
+        // <screen> block (e.g. &build-wheel;): they must be expanded so the
+        // command becomes a step.
+        let dir = std::env::temp_dir().join(format!("blfs-wheel-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("general.ent"),
+            r#"<!ENTITY build-wheel-cmd "pip3 wheel -w dist">
+               <!ENTITY build-wheel "<screen><userinput>&build-wheel-cmd; $PWD</userinput></screen>">"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.join("pyyaml.xml"),
+            r#"<sect2 id="PyYAML" xreflabel="PyYAML-6.0.4;">
+  <sect3 role="installation">
+    &build-wheel;
+    <screen role="root"><userinput>pip3 install PyYAML</userinput></screen>
+  </sect3>
+</sect2>"#,
+        )
+        .unwrap();
+
+        let pkgs = parse_book(&dir).unwrap();
+        let _ = fs::remove_dir_all(&dir);
+
+        assert_eq!(pkgs.len(), 1);
+        assert_eq!(pkgs[0].name, "PyYAML");
+        let cmds: Vec<&str> = pkgs[0]
+            .installation
+            .iter()
+            .map(|s| s.command.as_str())
+            .collect();
+        assert_eq!(cmds, vec!["pip3 wheel -w dist $PWD", "pip3 install PyYAML"]);
+    }
+
+    #[test]
+    fn file_local_my_download_fallback() {
+        // Perl-module pages define `my-download-http`/`my-md5sum` in their
+        // file-local DOCTYPE instead of the {pkg}-download-http convention.
+        let dir = std::env::temp_dir().join(format!("blfs-mydl-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("perl-modules")).unwrap();
+        fs::write(
+            dir.join("packages.ent"),
+            r#"<!ENTITY perl_authors "https://www.cpan.org/authors">
+               <!ENTITY Archive-Zip-version "1.68">"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.join("perl-modules").join("perl-archive-zip.xml"),
+            r#"<?xml version="1.0"?>
+<!DOCTYPE sect2 PUBLIC "-//OASIS//DTD DocBook XML V4.5//EN"
+  "http://www.oasis-open.org/docbook/xml/4.5/docbookx.dtd" [
+  <!ENTITY my-download-http "&perl_authors;/id/P/PH/PHRED/Archive-Zip-&Archive-Zip-version;.tar.gz">
+  <!ENTITY my-md5sum "a33993309322164867c99e04a4000ee3">
+]>
+<sect2 id="perl-archive-zip" xreflabel="Archive-Zip-&Archive-Zip-version;">
+  <sect3 role="installation"><screen><userinput>make</userinput></screen></sect3>
+</sect2>"#,
+        )
+        .unwrap();
+        // A file with two packages gets no fallback (ambiguous).
+        fs::write(
+            dir.join("perl-modules").join("two.xml"),
+            r#"<?xml version="1.0"?>
+<!DOCTYPE sect2 PUBLIC "-//OASIS//DTD DocBook XML V4.5//EN"
+  "http://www.oasis-open.org/docbook/xml/4.5/docbookx.dtd" [
+  <!ENTITY my-download-http "https://example.org/one-1.0.tar.gz">
+]>
+<sect2 id="one"><screen><userinput>make</userinput></screen></sect2>
+<sect2 id="two"><screen><userinput>make</userinput></screen></sect2>"#,
+        )
+        .unwrap();
+
+        let pkgs = parse_book(&dir).unwrap();
+        let _ = fs::remove_dir_all(&dir);
+
+        let zip = pkgs.iter().find(|p| p.name == "perl-archive-zip").unwrap();
+        let dl = zip.download.as_ref().expect("fallback download");
+        assert_eq!(
+            dl.url.as_deref(),
+            Some("https://www.cpan.org/authors/id/P/PH/PHRED/Archive-Zip-1.68.tar.gz")
+        );
+        assert_eq!(
+            dl.md5sum.as_deref(),
+            Some("a33993309322164867c99e04a4000ee3")
+        );
+        assert_eq!(dl.filename.as_deref(), Some("Archive-Zip-1.68.tar.gz"));
+
+        for name in ["one", "two"] {
+            let pkg = pkgs.iter().find(|p| p.name == name).unwrap();
+            assert!(pkg.download.is_none(), "{name} must not get the fallback");
+        }
+    }
+
+    #[test]
+    fn template_dir_is_skipped() {
+        // `template/` holds contributor scaffolding whose dependency xrefs are
+        // placeholders; it must not contribute packages to the graph.
+        let dir = std::env::temp_dir().join(format!("blfs-template-skip-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("template")).unwrap();
+        fs::write(
+            dir.join("template").join("template.xml"),
+            r#"<sect1 id="TEMPLATE"><para role="required"><xref linkend="BLFS_DEPENDENCY"/></para></sect1>"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.join("real.xml"),
+            r#"<sect1 id="real"><para role="required"><xref linkend="BLFS_DEPENDENCY"/></para></sect1>"#,
+        )
+        .unwrap();
+
+        let pkgs = parse_book(&dir).unwrap();
+        let _ = fs::remove_dir_all(&dir);
+
+        assert_eq!(pkgs.len(), 1);
+        assert_eq!(pkgs[0].name, "real");
     }
 
     #[test]

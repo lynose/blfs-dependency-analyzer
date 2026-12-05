@@ -15,6 +15,36 @@ becomes a dependency edge with
 - **version** — resolved from the book's `.ent` entity files
   (including nested entity references like `&libepoxy-minor;.10` → `1.5.10`).
 
+## Book corner cases
+
+- **sect2-level packages**: the Perl and Python module pages (and a few Xorg
+  helpers like `libevdev`/`libinput`) document their package as
+  `<sect2 id="...">` inside a chapter instead of a `<sect1>` — these are
+  captured as packages too, with their dependencies and installation steps.
+- **`<xi:include>`**: the Perl-module pages keep their installation
+  instructions in a shared `xincludes/perl-standard-install.xml`; includes
+  inside installation sections are followed (depth-limited), so those steps
+  become part of the package script.
+- **Markup-valued entities**: BLFS hides whole build commands in entities
+  whose value is a `<screen>` block (e.g. `&build-wheel;` for the Python
+  modules); they are expanded before parsing so the command becomes a step.
+- **Perl-module downloads**: those pages define `my-download-http`/
+  `my-md5sum` in their file-local DOCTYPE instead of the
+  `{pkg}-download-http` naming convention; a file defining exactly one
+  package gets its download info from them.
+- **Self-referential placeholder entities** (`<!ENTITY x "&x;">`) never
+  shadow the real values defined in the book's `.ent` files, and MD5 values
+  that are not 32 hex digits are treated as absent (no fake verification).
+- **`template/` scaffolding is skipped**: the book's template pages document
+  placeholder dependencies (`BLFS_DEPENDENCY`, …) for contributors; like
+  `archive/`, they are not part of the current book and are not parsed
+  (the files themselves are left untouched).
+- **Extraction directory**: generated scripts `cd` into the archive's stem
+  directory (derived from the download filename), because the tarball root
+  need not be `{name}-{version}` — Perl modules extract to
+  `Archive-Zip-1.68`, Python modules to a lower-cased `pyyaml-6.0.4`,
+  upstream tarballs like `httpd-2.4.71` keep their own name.
+
 ## Getting started
 
 The BLFS book itself is **not** part of this repository. It is tracked as a
@@ -80,7 +110,7 @@ runtime, revision, version) and the list of unresolved targets.
 
 ```sh
 blfs-dep parse
-# parsed 1303 packages → output/graph.json
+# parsed 1182 packages → output/graph.json
 ```
 
 ### `blfs-dep deps <package>`
@@ -301,7 +331,7 @@ graph.write_json(std::path::Path::new("output"))?;
 ## Development
 
 ```sh
-cargo test                 # 77 tests (models, entities, parser, graph, viz, build, render, runner, CLI)
+cargo test                 # 89 tests (models, entities, parser, graph, viz, build, render, runner, CLI)
 cargo clippy --all-targets # lint
 ```
 

@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use clap::{Parser, Subcommand};
 
@@ -222,6 +222,9 @@ fn run(cli: &Cli) -> Result<(), String> {
             // One folder per (target, revision) so variants don't collide.
             let dir_name = format!("build-{}-{}", pkg.name, revision);
             let dir = out_dir.join(dir_name);
+            // Clean a previous run's folder first, so stale scripts (e.g. from
+            // a package that dropped out of the closure) cannot linger.
+            clean_gen_dir(&dir)?;
             std::fs::create_dir_all(&dir)
                 .map_err(|e| format!("creating {}: {e}", dir.display()))?;
 
@@ -349,6 +352,16 @@ fn write_text(out_dir: &PathBuf, file_name: &str, text: &str) -> Result<PathBuf,
     Ok(path)
 }
 
+/// Remove a previous `gen` run's folder so stale scripts cannot linger.
+/// A missing folder (first run) is fine.
+fn clean_gen_dir(dir: &Path) -> Result<(), String> {
+    match std::fs::remove_dir_all(dir) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("cleaning {}: {e}", dir.display())),
+    }
+}
+
 /// Make a generated script executable (no-op on non-Unix platforms).
 fn chmod_exec(path: &PathBuf) -> Result<(), String> {
     #[cfg(unix)]
@@ -367,6 +380,19 @@ fn chmod_exec(path: &PathBuf) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clean_gen_dir_removes_stale_folder() {
+        let dir = std::env::temp_dir().join(format!("blfs-gen-clean-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("stale.sh"), "#!/bin/bash\n").unwrap();
+
+        clean_gen_dir(&dir).unwrap();
+        assert!(!dir.exists());
+        // A missing folder (first run) is not an error.
+        clean_gen_dir(&dir).unwrap();
+    }
 
     #[test]
     fn parse_levels_accepts_all_forms() {
