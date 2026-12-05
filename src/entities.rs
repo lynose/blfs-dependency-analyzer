@@ -11,6 +11,9 @@ use regex::Regex;
 #[derive(Debug, Default, Clone)]
 pub struct Entities {
     map: HashMap<String, String>,
+    /// Parameter entities (`<!ENTITY % name "value">`), e.g. BLFS's `%relnum;
+    /// "11.3"` — they appear inside general entity values and URLs.
+    params: HashMap<String, String>,
 }
 
 impl Entities {
@@ -26,15 +29,21 @@ impl Entities {
         Ok(entities)
     }
 
-    /// Parse the `<!ENTITY name "value">` definitions in arbitrary text
-    /// (e.g. the DOCTYPE internal subset of one XML file).
+    /// Parse the `<!ENTITY name "value">` and `<!ENTITY % name "value">`
+    /// definitions in arbitrary text (e.g. the DOCTYPE internal subset of one
+    /// XML file).
     pub fn from_text(text: &str) -> Self {
         let re = entity_re();
         let map: HashMap<String, String> = re
             .captures_iter(text)
             .map(|caps| (caps[1].to_string(), caps[2].to_string()))
             .collect();
-        Self { map }
+        let pre = param_entity_re();
+        let params: HashMap<String, String> = pre
+            .captures_iter(text)
+            .map(|caps| (caps[1].to_string(), caps[2].to_string()))
+            .collect();
+        Self { map, params }
     }
 
     /// Merge `other` into `self` (entries of `other` win), except that a
@@ -49,6 +58,34 @@ impl Entities {
             }
             self.map.insert(name, value);
         }
+        for (name, value) in other.params {
+            self.params.insert(name, value);
+        }
+    }
+
+    /// Expand every `%name;` parameter-entity reference in `text` using the
+    /// known parameter entities; unknown references are kept as-is.
+    fn expand_params<'a>(&self, text: &'a str) -> Cow<'a, str> {
+        let re = param_entity_ref_re();
+        let mut out: Option<String> = None;
+        let mut last = 0usize;
+        for caps in re.captures_iter(text) {
+            let Some(m) = caps.get(0) else { continue };
+            let Some(value) = self.params.get(&caps[1]) else {
+                continue;
+            };
+            let o = out.get_or_insert_with(|| String::with_capacity(text.len()));
+            o.push_str(&text[last..m.start()]);
+            o.push_str(value);
+            last = m.end();
+        }
+        match out {
+            Some(mut o) => {
+                o.push_str(&text[last..]);
+                Cow::Owned(o)
+            }
+            None => Cow::Borrowed(text),
+        }
     }
 
     /// Look up a plain entity value (unresolved).
@@ -56,12 +93,13 @@ impl Entities {
         self.map.get(name).map(String::as_str)
     }
 
-    /// Resolve an entity value, expanding nested `&name;` references.
+    /// Resolve an entity value, expanding nested `&name;` references and
+    /// `%name;` parameter references.
     pub fn resolved(&self, name: &str, depth: usize) -> Option<String> {
         const MAX_DEPTH: usize = 8;
         let value = self.map.get(name)?;
         if depth >= MAX_DEPTH {
-            return Some(value.clone());
+            return Some(self.expand_params(value).into_owned());
         }
         let re = entity_ref_re();
         let mut out = String::with_capacity(value.len());
@@ -81,7 +119,7 @@ impl Entities {
             last = m.end();
         }
         out.push_str(&value[last..]);
-        Some(out)
+        Some(self.expand_params(&out).into_owned())
     }
 
     /// Resolve the version of `pkg` via its `{pkg}-version` entity.
@@ -120,8 +158,9 @@ impl Entities {
             .filter(|v| !v.is_empty())
     }
 
-    /// Expand every `entity` reference in `text` (e.g. a build command).
-    /// Unknown references are kept as-is.
+    /// Expand every `entity` reference in `text` (e.g. a build command),
+    /// including `%name;` parameter references. Unknown references are kept
+    /// as-is.
     pub fn resolve_text(&self, text: &str) -> String {
         let re = entity_ref_re();
         let mut out = String::with_capacity(text.len());
@@ -141,7 +180,7 @@ impl Entities {
             last = m.end();
         }
         out.push_str(&text[last..]);
-        out
+        self.expand_params(&out).into_owned()
     }
 
     /// Replace every `&name;` reference in `text` whose entity value expands
@@ -202,6 +241,19 @@ fn entity_re() -> Regex {
     // Matches `<!ENTITY name "value">`; parameter entities (`<!ENTITY % ...`)
     // don't match because of the leading character class.
     Regex::new(r#"<!ENTITY\s+([A-Za-z][A-Za-z0-9_-]*)\s+"([^"]*)"#).expect("static regex compiles")
+}
+
+fn param_entity_re() -> Regex {
+    // Matches `<!ENTITY % name "value">` (literal values only; the book's
+    // `<!ENTITY % x SYSTEM "...">` declarations don't match). The space
+    // between `%` and the name is part of the declaration syntax.
+    Regex::new(r#"<!ENTITY\s+%\s*([A-Za-z][A-Za-z0-9_-]*)\s+"([^"]*)"#)
+        .expect("static regex compiles")
+}
+
+fn param_entity_ref_re() -> Regex {
+    // Matches `%name;` references.
+    Regex::new(r#"%([A-Za-z][A-Za-z0-9_-]*);"#).expect("static regex compiles")
 }
 
 fn entity_ref_re() -> Regex {
@@ -335,6 +387,24 @@ mod tests {
         assert_eq!(e.md5sum_of("short"), None);
         assert_eq!(e.md5sum_of("empty"), None);
         assert_eq!(e.md5sum_of("missing"), None);
+    }
+
+    #[test]
+    fn parameter_entities_are_resolved() {
+        let e = Entities::from_text(
+            r#"<!ENTITY % relnum "11.3">
+               <!ENTITY blfs-patch-url "https://example.org/patches/blfs/%relnum;/foo-1.0.patch">
+               <!ENTITY % external SYSTEM "other.ent">"#,
+        );
+        // %relnum; inside an entity value resolves…
+        assert_eq!(
+            e.resolve_text("fetch &blfs-patch-url;"),
+            "fetch https://example.org/patches/blfs/11.3/foo-1.0.patch"
+        );
+        // …and unknown %tokens are kept as-is.
+        assert_eq!(e.resolve_text("%nope;"), "%nope;");
+        // The SYSTEM parameter entity declaration is not captured as a value.
+        assert_eq!(e.get("external"), None);
     }
 
     #[test]

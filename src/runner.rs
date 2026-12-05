@@ -32,6 +32,8 @@ struct RunnerConfig {
     build_dir: String,
     checksums: bool,
     history: bool,
+    /// Path of the build-history file (from the plan).
+    history_file: String,
     /// Build-job budget (cores * overcommit), minimum 2.
     budget: u32,
 }
@@ -43,8 +45,90 @@ impl RunnerConfig {
             build_dir: plan.build_dir.clone(),
             checksums: plan.checksums_enabled,
             history: plan.history_check_enabled,
+            history_file: plan.history_file.clone(),
             budget: budget_for(plan.overcommit_pct),
         }
+    }
+}
+
+/// Ensure the build-history file exists and is writable by the current user.
+///
+/// The default location (`/var/lib/blfs-build-history`) is not user-writable
+/// on a normal system, so every package script would fail when it records its
+/// success. The runner checks this **once** at startup: it creates the file
+/// as the current user where possible, and falls back to `$SUDO` (creating it
+/// owned by the current user) when that hits a permission error. If the file
+/// still cannot be made writable, the runner stops before building anything.
+pub fn ensure_history_file(path: &str) -> Result<(), String> {
+    if let Err(e) = try_create_history(path) {
+        if e.kind() != std::io::ErrorKind::PermissionDenied {
+            return Err(format!("history file {path}: {e}"));
+        }
+        // Not user-writable (e.g. /var/lib): retry below via $SUDO.
+    } else {
+        return Ok(());
+    }
+    let sudo = std::env::var("SUDO").unwrap_or_default();
+    if sudo.trim().is_empty() {
+        return Err(format!(
+            "history file {path} is not writable by the current user and SUDO is \
+             not set — set SUDO (e.g. SUDO=sudo) or use --history-file with a \
+             writable path"
+        ));
+    }
+    let uid = id_of("-u")?;
+    let gid = id_of("-g")?;
+    let owner = format!("{uid}:{gid}");
+    if let Some(parent) = Path::new(path).parent()
+        && !parent.as_os_str().is_empty()
+    {
+        run_sudo(&sudo, &["mkdir", "-p", &parent.to_string_lossy()])?;
+    }
+    run_sudo(&sudo, &["touch", path])?;
+    run_sudo(&sudo, &["chown", &owner, path])?;
+    try_create_history(path).map_err(|e| {
+        format!(
+            "history file {path} still not writable after {sudo} creation: {e} \
+             (owner should be {owner})"
+        )
+    })
+}
+
+/// Create the history file (and its parent directory) as the current user.
+fn try_create_history(path: &str) -> std::io::Result<()> {
+    if let Some(parent) = Path::new(path).parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::OpenOptions::new()
+        .append(true)
+        .create(true)
+        .open(path)?;
+    Ok(())
+}
+
+/// Output of `id <flag>` (e.g. `-u`), trimmed.
+fn id_of(flag: &str) -> Result<String, String> {
+    let out = Command::new("id")
+        .arg(flag)
+        .output()
+        .map_err(|e| format!("running id {flag}: {e}"))?;
+    if !out.status.success() {
+        return Err(format!("id {flag} failed"));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+/// Run `<sudo> <args...>`, forwarding stdio so password prompts are visible.
+fn run_sudo(sudo: &str, args: &[&str]) -> Result<(), String> {
+    let mut cmd = Command::new(sudo);
+    cmd.args(args);
+    let status = cmd
+        .status()
+        .map_err(|e| format!("running {sudo} {args:?}: {e}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("{sudo} {args:?} failed with {status}"))
     }
 }
 
@@ -199,8 +283,16 @@ impl Runner {
 
     /// Build every package in the plan, in parallel, inside the target
     /// chroot/sandbox. **Do not run this on the host** — it executes the
-    /// generated package scripts.
+    /// generated package scripts. Any failing package stops the whole run:
+    /// running jobs are killed and no new ones are started.
     pub fn run(&self, folder: &Path) -> Result<(), String> {
+        // The history file must exist and be writable before anything builds
+        // (every script appends to it on success); check it once, here. The
+        // HISTORY_FILE env var overrides the plan value, as in the scripts.
+        let history_file =
+            std::env::var("HISTORY_FILE").unwrap_or_else(|_| self.config.history_file.clone());
+        ensure_history_file(&history_file)?;
+
         let total = self.plan.packages.len();
         // Manual packages are skipped up front (their dependents can proceed).
         let mut done: BTreeSet<String> = self
@@ -211,6 +303,7 @@ impl Runner {
             .map(|p| p.name.clone())
             .collect();
         let mut failed: BTreeSet<String> = BTreeSet::new();
+        let mut new_failures: Vec<String> = Vec::new();
         let mut running: HashMap<String, (Child, u32)> = HashMap::new();
 
         println!(
@@ -242,8 +335,31 @@ impl Runner {
                     done.insert(name);
                 } else {
                     println!("FAIL  {name} (jobs={jobs}, exit {:?})", status.code());
-                    failed.insert(name);
+                    failed.insert(name.clone());
+                    new_failures.push(name);
                 }
+            }
+
+            if !new_failures.is_empty() {
+                // Fail fast: a failed package blocks its dependents anyway, so
+                // stop every running job instead of wasting build time.
+                let killed = running.len();
+                for (_, (mut child, _)) in running.drain() {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                }
+                let stuck = self.stuck_packages(&done, &failed);
+                return Err(format!(
+                    "{} package(s) failed: {} — killed {killed} running job(s); \
+                     blocked dependents: {}",
+                    new_failures.len(),
+                    new_failures.join(", "),
+                    if stuck.is_empty() {
+                        "(none)".to_string()
+                    } else {
+                        stuck.join(", ")
+                    }
+                ));
             }
 
             if done.len() + failed.len() >= total {
@@ -310,6 +426,9 @@ impl Runner {
         cmd.env("BUILD_DIR", &self.config.build_dir);
         cmd.env("CHECKSUMS", if self.config.checksums { "1" } else { "0" });
         cmd.env("SKIP_HISTORY", if self.config.history { "0" } else { "1" });
+        let history_file =
+            std::env::var("HISTORY_FILE").unwrap_or_else(|_| self.config.history_file.clone());
+        cmd.env("HISTORY_FILE", history_file);
         cmd.stdout(Stdio::inherit());
         cmd.stderr(Stdio::inherit());
         cmd.spawn()
@@ -336,6 +455,7 @@ mod tests {
             }],
             manual,
             download: None,
+            extra_downloads: Vec::new(),
             deps: deps.iter().map(|d| (*d).to_string()).collect(),
         }
     }
@@ -353,7 +473,39 @@ mod tests {
             checksums_enabled: true,
             history_check_enabled: true,
             overcommit_pct: 20,
+            history_file: "/var/lib/blfs-build-history".into(),
         })
+    }
+
+    #[test]
+    fn ensure_history_file_creates_it_and_detects_unwritable_dirs() {
+        let dir = std::env::temp_dir().join(format!("blfs-hist-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // Writable location: the file (and its parent) is created.
+        let path = dir.join("sub").join("history");
+        ensure_history_file(&path.to_string_lossy()).unwrap();
+        assert!(path.is_file());
+
+        // Unwritable parent and no SUDO: a clear error, nothing created.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let ro = dir.join("ro");
+            std::fs::create_dir_all(&ro).unwrap();
+            std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o555)).unwrap();
+            // safety: no other test in this crate reads SUDO concurrently.
+            unsafe {
+                std::env::remove_var("SUDO");
+            }
+            let err = ensure_history_file(&ro.join("history").to_string_lossy()).unwrap_err();
+            assert!(err.contains("not writable"), "{err}");
+            assert!(!ro.join("history").exists());
+            std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

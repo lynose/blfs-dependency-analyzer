@@ -21,6 +21,10 @@ pub struct PackageBuild {
     /// Where to fetch and verify the source archive (if the book defines one).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub download: Option<Download>,
+    /// Additional archives (e.g. optional documentation) to fetch alongside
+    /// the main source archive.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extra_downloads: Vec<Download>,
     /// Build-time dependencies that are part of this closure (by name). The
     /// parallel orchestrator uses this to know when the package is ready.
     #[serde(default)]
@@ -42,6 +46,8 @@ pub struct GenOptions {
     pub history_check_enabled: bool,
     /// Extra build jobs over the core count, in percent (default 20).
     pub overcommit_pct: u32,
+    /// Path of the build-history file (default `/var/lib/blfs-build-history`).
+    pub history_file: String,
 }
 
 impl Default for GenOptions {
@@ -53,6 +59,7 @@ impl Default for GenOptions {
             checksums_enabled: true,
             history_check_enabled: true,
             overcommit_pct: 20,
+            history_file: default_history_file(),
         }
     }
 }
@@ -87,6 +94,13 @@ pub struct BuildPlan {
     /// Overcommit of build jobs over the core count, in percent.
     #[serde(default = "default_overcommit")]
     pub overcommit_pct: u32,
+    /// Path of the build-history file the scripts record successes in.
+    #[serde(default = "default_history_file")]
+    pub history_file: String,
+}
+
+fn default_history_file() -> String {
+    "/var/lib/blfs-build-history".into()
 }
 
 fn default_sources_dir() -> String {
@@ -156,6 +170,7 @@ impl BuildPlan {
                 steps,
                 manual,
                 download: pkg.download.clone(),
+                extra_downloads: pkg.extra_downloads.clone(),
                 deps,
             });
         }
@@ -171,6 +186,7 @@ impl BuildPlan {
             checksums_enabled: opts.checksums_enabled,
             history_check_enabled: opts.history_check_enabled,
             overcommit_pct: opts.overcommit_pct,
+            history_file: opts.history_file.clone(),
         })
     }
 }
@@ -202,6 +218,7 @@ mod tests {
                 .collect(),
             installation: steps,
             download: None,
+            extra_downloads: Vec::new(),
         }
     }
 
@@ -365,6 +382,7 @@ mod tests {
             checksums_enabled: false,
             history_check_enabled: false,
             overcommit_pct: 50,
+            history_file: default_history_file(),
         };
         let plan = BuildPlan::build(&graph, "a", &opts).unwrap();
         assert_eq!(plan.sources_dir, "/data/sources");
@@ -372,6 +390,7 @@ mod tests {
         assert!(!plan.checksums_enabled);
         assert!(!plan.history_check_enabled);
         assert_eq!(plan.overcommit_pct, 50);
+        assert_eq!(plan.history_file, "/var/lib/blfs-build-history");
     }
 
     #[test]

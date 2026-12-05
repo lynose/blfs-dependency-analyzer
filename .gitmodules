@@ -2,3 +2,8 @@
 	path = blfs-git
 	url = https://git.linuxfromscratch.org/blfs.git
 	branch = trunk
+
+[submodule "glfs-git"]
+	path = glfs-git
+	url = https://github.com/glfs-book/glfs
+	branch = trunk

@@ -252,6 +252,7 @@ mod tests {
                 .collect(),
             installation: Vec::new(),
             download: None,
+            extra_downloads: Vec::new(),
         }
     }
 
@@ -453,6 +454,7 @@ mod tests {
                 },
                 installation: Vec::new(),
                 download: None,
+                extra_downloads: Vec::new(),
             })
             .collect();
         let graph = DependencyGraph::new(packages, Level::ALL.to_vec());

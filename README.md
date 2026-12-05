@@ -45,6 +45,24 @@ becomes a dependency edge with
   `Archive-Zip-1.68`, Python modules to a lower-cased `pyyaml-6.0.4`,
   upstream tarballs like `httpd-2.4.71` keep their own name.
 
+- **Additional Downloads**: the book's "Additional Downloads" sections list
+  extra archives (optional documentation, patch files) with inconsistent
+  entity naming; their `<ulink url>` values are captured as `extra_downloads`
+  and downloaded alongside the main source archive (MD5-verified when the
+  book provides one).
+- **Configuration Information**: `<sect3><title>Configuration Information</title>`
+  sections hold real configuration commands in `<userinput>` screens; they are
+  captured as `config`-kind steps (user steps inline, root steps in the root
+  companion script). `<screen><literal>` examples are not steps and stay out.
+- **Parameter entities** (`<!ENTITY % relnum "11.3">`) are resolved too —
+  BLFS patch URLs reference `%relnum;` inside their values.
+- **Build history**: the history file path is a `gen` parameter
+  (`--history-file`, default `/var/lib/blfs-build-history`). The runner
+  checks it **once at startup** and creates it (via `$SUDO`, owned by the
+  current user) when the location is not user-writable; if that fails, the
+  runner stops before building anything. Any failing package script stops the
+  whole run (running jobs are killed, dependents are reported as blocked).
+
 ## Getting started
 
 The BLFS book itself is **not** part of this repository. It is tracked as a
@@ -219,6 +237,7 @@ as *stuck*).
 | `--build-dir <dir>` | Directory archives are extracted and built in | `/build` |
 | `--no-checksums` | Skip MD5 verification of downloaded archives | off (checksums on) |
 | `--no-history-check` | Don't skip packages already in the build history | off (check on) |
+| `--history-file <path>` | Path of the build-history file the scripts record successes in | `/var/lib/blfs-build-history` |
 | `--overcommit <pct>` | Extra build jobs over the core count, in percent | `20` |
 
 Behaviour details:
@@ -331,7 +350,7 @@ graph.write_json(std::path::Path::new("output"))?;
 ## Development
 
 ```sh
-cargo test                 # 89 tests (models, entities, parser, graph, viz, build, render, runner, CLI)
+cargo test                 # 94 tests (models, entities, parser, graph, viz, build, render, runner, CLI)
 cargo clippy --all-targets # lint
 ```
 

@@ -5,7 +5,7 @@ use quick_xml::Reader;
 use quick_xml::events::Event;
 
 use crate::entities::Entities;
-use crate::models::{BuildStep, Dependency, Level, Package, Role, StepKind};
+use crate::models::{BuildStep, Dependency, Download, Level, Package, Role, StepKind};
 
 /// Parse one DocBook XML file and return every package section (`<sect1 id=...>`)
 /// found in it, with its declared dependencies.
@@ -34,6 +34,18 @@ struct ParseState {
     revisions: Vec<Option<String>>,
     /// Stack of `true` when inside a `<sect2|sect3 role="installation">`.
     in_installation: Vec<bool>,
+    /// One entry per open `<sect2|sect3>`: its `<title>` text, once seen.
+    section_title: Vec<Option<String>>,
+    /// `true` while inside a `<title>` element.
+    in_title: bool,
+    /// Text being accumulated inside a `<bridgehead>`.
+    bridgehead_text: Option<String>,
+    /// `true` after an "Additional Downloads" bridgehead closed, until the
+    /// following `<itemizedlist>` has been consumed.
+    additional_pending: bool,
+    /// `true` while inside the `<itemizedlist>` of an "Additional Downloads"
+    /// bridgehead: `<ulink url>` values are extra download archives.
+    additional_mode: bool,
     /// The currently captured `<screen>` (only inside an installation section),
     /// `None` when outside any `<screen>`.
     screen: Option<(Option<String>, Role)>,
@@ -43,6 +55,20 @@ struct ParseState {
     pending_remap: Option<String>,
     /// Whether the captured command contains a `<replaceable>` placeholder.
     has_placeholder: bool,
+    /// `true` when the currently captured `<screen>` lives in a "Configuration
+    /// Information" section (its steps get the `config` kind).
+    config_screen: bool,
+}
+
+impl ParseState {
+    /// `true` when the innermost open section is titled "Configuration
+    /// Information": its `<userinput>` screens are configuration steps and
+    /// are captured like installation steps (respecting their roles).
+    fn in_config_section(&self) -> bool {
+        self.section_title
+            .last()
+            .is_some_and(|t| t.as_deref() == Some("Configuration Information"))
+    }
 }
 
 /// One package shell, ready to be pushed on the stack.
@@ -54,6 +80,7 @@ fn new_package(id: String, path: &Path) -> Package {
         dependencies: Vec::new(),
         installation: Vec::new(),
         download: None,
+        extra_downloads: Vec::new(),
     }
 }
 
@@ -93,6 +120,7 @@ fn run_events(
                     state
                         .in_installation
                         .push(attr(&e, "role").is_some_and(|r| r == "installation"));
+                    state.section_title.push(None);
                     // A `<sect2 id=...>` is a package too: the Perl and Python
                     // module pages (and a few Xorg helpers) document their
                     // packages at the sect2 level.
@@ -108,7 +136,17 @@ fn run_events(
                     state
                         .in_installation
                         .push(attr(&e, "role").is_some_and(|r| r == "installation"));
+                    state.section_title.push(None);
                 }
+                "title" => state.in_title = true,
+                "bridgehead" => state.bridgehead_text = Some(String::new()),
+                "itemizedlist" => {
+                    if state.additional_pending {
+                        state.additional_mode = true;
+                        state.additional_pending = false;
+                    }
+                }
+                "ulink" => capture_ulink(&mut state.pkg_stack, state.additional_mode, &e),
                 "include" => follow_xinclude(&e, path, state, depth),
                 "para" => state
                     .para_roles
@@ -118,7 +156,8 @@ fn run_events(
                     state.revisions.push(rev);
                 }
                 "screen" => {
-                    if in_install_section(&state.in_installation) {
+                    if in_install_section(&state.in_installation) || state.in_config_section() {
+                        state.config_screen = state.in_config_section();
                         let role = if attr(&e, "role").is_some_and(|r| r == "root") {
                             Role::Root
                         } else {
@@ -158,10 +197,19 @@ fn run_events(
                         &e,
                     );
                 }
+                "ulink" => capture_ulink(&mut state.pkg_stack, state.additional_mode, &e),
                 "include" => follow_xinclude(&e, path, state, depth),
                 _ => {}
             },
             Event::Text(t) => {
+                if state.in_title
+                    && let Some(entry) = state.section_title.last_mut()
+                {
+                    *entry = Some(t.as_ref().trim().to_string());
+                }
+                if let Some(text) = state.bridgehead_text.as_mut() {
+                    text.push_str(t.as_ref());
+                }
                 if let Some(text) = state.userinput.as_mut() {
                     text.push_str(t.as_ref());
                 }
@@ -183,6 +231,7 @@ fn run_events(
                 }
                 "sect2" => {
                     state.in_installation.pop();
+                    state.section_title.pop();
                     if state.sect2_has_pkg.pop().unwrap_or(false)
                         && let Some(pkg) = state.pkg_stack.pop()
                     {
@@ -191,7 +240,20 @@ fn run_events(
                 }
                 "sect3" => {
                     state.in_installation.pop();
+                    state.section_title.pop();
                 }
+                "title" => state.in_title = false,
+                "bridgehead" => {
+                    let is_additional = state
+                        .bridgehead_text
+                        .as_deref()
+                        .is_some_and(|t| t.trim() == "Additional Downloads");
+                    state.bridgehead_text = None;
+                    if is_additional {
+                        state.additional_pending = true;
+                    }
+                }
+                "itemizedlist" => state.additional_mode = false,
                 "para" => {
                     state.para_roles.pop();
                 }
@@ -203,8 +265,13 @@ fn run_events(
                         && let Some(cmd) = state.userinput.take()
                         && let Some(pkg) = state.pkg_stack.last_mut()
                     {
-                        let kind = StepKind::from_remap(state.pending_remap.as_deref());
+                        let kind = if state.config_screen {
+                            StepKind::Config
+                        } else {
+                            StepKind::from_remap(state.pending_remap.as_deref())
+                        };
                         state.pending_remap = None;
+                        state.config_screen = false;
                         pkg.installation.push(BuildStep {
                             revision,
                             role,
@@ -301,6 +368,20 @@ pub fn parse_book(book: &Path) -> Result<Vec<Package>, String> {
         for dep in pkg.dependencies.iter_mut() {
             dep.version = entities.version_of(&dep.package);
         }
+        // Resolve the entity references kept in the "Additional Downloads"
+        // `<ulink url>` attribute values.
+        for dl in pkg.extra_downloads.iter_mut() {
+            if let Some(raw) = dl.url.take() {
+                let url = entities.resolve_text(&raw).trim().to_string();
+                let filename = url
+                    .rsplit('/')
+                    .next()
+                    .filter(|f| !f.is_empty())
+                    .map(String::from);
+                dl.url = Some(url);
+                dl.filename = filename;
+            }
+        }
         for step in pkg.installation.iter_mut() {
             step.command = entities.resolve_text(&step.command);
             // A step that still contains unresolvable entity references is
@@ -385,6 +466,35 @@ fn capture_dep(
     if !pkg.dependencies.iter().any(|d| d == &dep) {
         pkg.dependencies.push(dep);
     }
+}
+
+/// Record an `<ulink url>` from an "Additional Downloads" list as an extra
+/// download archive of the current package. The attribute value keeps its
+/// entity references (`&linux-pam-docs-download;`); `parse_book` resolves
+/// them once the full entity table is available.
+fn capture_ulink(
+    pkg_stack: &mut [Package],
+    additional_mode: bool,
+    e: &quick_xml::events::BytesStart,
+) {
+    if !additional_mode {
+        return;
+    }
+    let Some(pkg) = pkg_stack.last_mut() else {
+        return;
+    };
+    let Some(url) = attr(e, "url") else {
+        return;
+    };
+    if url.trim().is_empty() {
+        return;
+    }
+    pkg.extra_downloads.push(Download {
+        url: Some(url),
+        md5sum: None,
+        filename: None,
+        size: None,
+    });
 }
 
 /// Read the value of attribute `key` on a start/empty tag, if present.
@@ -816,6 +926,73 @@ make</userinput></screen>
             let pkg = pkgs.iter().find(|p| p.name == name).unwrap();
             assert!(pkg.download.is_none(), "{name} must not get the fallback");
         }
+    }
+
+    #[test]
+    fn additional_downloads_and_configuration_information() {
+        // "Additional Downloads" bridgehead lists extra archives (e.g. docs);
+        // a "Configuration Information" section's userinput screens become
+        // `config`-kind steps (respecting their roles).
+        let dir = std::env::temp_dir().join(format!("blfs-extras-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("pam.xml"),
+            r#"<?xml version="1.0"?>
+<!DOCTYPE sect1 PUBLIC "-//OASIS//DTD DocBook XML V4.5//EN" "x.dtd" [
+  <!ENTITY pam-docs-download "https://example.org/Linux-PAM-1.0-docs.tar.xz">
+]>
+<sect1 id="linux-pam">
+  <bridgehead renderas="sect3">Package Information</bridgehead>
+  <itemizedlist>
+    <listitem><para>Download (HTTP): <ulink url="https://example.org/PAM-1.0.tar.xz"/></para></listitem>
+  </itemizedlist>
+  <bridgehead renderas="sect3">Additional Downloads</bridgehead>
+  <itemizedlist spacing="compact">
+    <listitem><para>Download (HTTP): <ulink url="&pam-docs-download;"/></para></listitem>
+  </itemizedlist>
+  <sect2 role="installation">
+    <screen><userinput>make</userinput></screen>
+  </sect2>
+  <sect3>
+    <title>Configuration Information</title>
+    <screen><userinput>install -vdm755 /etc/pam.d</userinput></screen>
+    <screen role="root"><userinput>cat &gt; /etc/pam.d/x &lt;&lt; "EOF"
+foo
+EOF</userinput></screen>
+  </sect3>
+</sect1>"#,
+        )
+        .unwrap();
+
+        let pkgs = parse_book(&dir).unwrap();
+        let _ = fs::remove_dir_all(&dir);
+
+        assert_eq!(pkgs.len(), 1);
+        let pkg = &pkgs[0];
+        // The main download still comes from the {pkg}-download-http entity
+        // (here: the plain ulink in the info list is not the main one — the
+        // entity table has no linux-pam-download-http, so download stays None).
+        assert!(pkg.download.is_none());
+        // The additional archive was captured and its entity resolved.
+        assert_eq!(pkg.extra_downloads.len(), 1);
+        assert_eq!(
+            pkg.extra_downloads[0].url.as_deref(),
+            Some("https://example.org/Linux-PAM-1.0-docs.tar.xz")
+        );
+        assert_eq!(
+            pkg.extra_downloads[0].filename.as_deref(),
+            Some("Linux-PAM-1.0-docs.tar.xz")
+        );
+        // Installation step + two config steps (user and root), in order.
+        let kinds: Vec<&str> = pkg.installation.iter().map(|s| s.kind.as_str()).collect();
+        assert_eq!(kinds, vec!["build", "config", "config"]);
+        assert_eq!(pkg.installation[1].role, Role::User);
+        assert_eq!(pkg.installation[2].role, Role::Root);
+        assert_eq!(
+            pkg.installation[2].command,
+            "cat > /etc/pam.d/x << \"EOF\"\nfoo\nEOF"
+        );
     }
 
     #[test]

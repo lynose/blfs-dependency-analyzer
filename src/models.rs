@@ -84,6 +84,8 @@ pub enum StepKind {
     Test,
     /// Documentation installation.
     Doc,
+    /// Configuration commands from a "Configuration Information" section.
+    Config,
 }
 
 impl StepKind {
@@ -102,6 +104,7 @@ impl StepKind {
             Self::Build => "build",
             Self::Test => "test",
             Self::Doc => "doc",
+            Self::Config => "config",
         }
     }
 }
@@ -166,6 +169,11 @@ pub struct Package {
     /// Source archive info (URL, md5sum, size) resolved from the book's entities.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub download: Option<Download>,
+    /// Additional archives listed under the book's "Additional Downloads"
+    /// section (e.g. optional documentation tarballs). They are downloaded
+    /// alongside the main source archive.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extra_downloads: Vec<Download>,
 }
 
 /// A node of a dependency tree (root = the queried package).

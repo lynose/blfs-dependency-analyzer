@@ -74,6 +74,9 @@ enum Cmd {
         /// Disable the build-history skip check
         #[arg(long)]
         no_history_check: bool,
+        /// Path of the build-history file the scripts record successes in
+        #[arg(long, default_value = "/var/lib/blfs-build-history")]
+        history_file: String,
         /// Extra build jobs over the core count, in percent
         #[arg(long, default_value = "20")]
         overcommit: u32,
@@ -193,6 +196,7 @@ fn run(cli: &Cli) -> Result<(), String> {
             build_dir,
             no_checksums,
             no_history_check,
+            history_file,
             overcommit,
         } => {
             let pkg = graph
@@ -216,6 +220,7 @@ fn run(cli: &Cli) -> Result<(), String> {
                 checksums_enabled: !no_checksums,
                 history_check_enabled: !no_history_check,
                 overcommit_pct: *overcommit,
+                history_file: history_file.clone(),
             };
             let plan = BuildPlan::build_from_order(&graph, &pkg.name, &opts, order)?;
 

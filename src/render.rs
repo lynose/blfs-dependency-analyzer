@@ -109,6 +109,50 @@ fn script_index(plan: &BuildPlan, pkg: &PackageBuild) -> usize {
         .unwrap_or(0)
 }
 
+/// Emit the download + MD5-verify block for one archive, using the given
+/// shell variable names (`URL`/`FILE`/`MD5` for the main archive, `URL2`/…
+/// for extra archives such as optional documentation).
+fn push_download_block(o: &mut String, url: &str, file: &str, md5: &str) {
+    o.push_str(&format!("if [ -n \"${url}\" ]; then\n"));
+    o.push_str("    cd \"$SOURCES_DIR\"\n");
+    o.push_str(&format!("    [ \"$CHECKSUMS\" = \"1\" ] || {md5}=\"\"\n"));
+    o.push_str(&format!(
+        "    ok() {{ [ -n \"${md5}\" ] && [ \"$(md5sum \"${file}\" | awk '{{print $1}}')\" = \"${md5}\" ]; }}\n"
+    ));
+    o.push_str(&format!(
+        "    if [ -f \"${file}\" ] && {{ [ -z \"${md5}\" ] || ok; }}; then\n"
+    ));
+    o.push_str(&format!(
+        "        echo \"==> ${file} present (checksum ok / none)\"\n"
+    ));
+    o.push_str("    else\n");
+    o.push_str(&format!("        echo \"==> downloading ${url}\"\n"));
+    o.push_str(&format!("        rm -f \"${file}\"\n"));
+    o.push_str(&format!(
+        "        if command -v wget >/dev/null 2>&1; then wget -q -c -O \"${file}\" \"${url}\"\n"
+    ));
+    o.push_str(&format!(
+        "        elif command -v curl >/dev/null 2>&1; then curl -fsSL -o \"${file}\" \"${url}\"\n"
+    ));
+    o.push_str("        else echo \"!! need wget or curl to download\" >&2; exit 1; fi\n");
+    o.push_str(&format!("        if [ -n \"${md5}\" ] && ! ok; then\n"));
+    o.push_str("            echo \"!! md5 mismatch — retrying once\" >&2\n");
+    o.push_str(&format!("            rm -f \"${file}\"\n"));
+    o.push_str(&format!(
+        "            if command -v wget >/dev/null 2>&1; then wget -q -c -O \"${file}\" \"${url}\"\n"
+    ));
+    o.push_str(&format!(
+        "            elif command -v curl >/dev/null 2>&1; then curl -fsSL -o \"${file}\" \"${url}\"\n"
+    ));
+    o.push_str("            fi\n");
+    o.push_str(&format!(
+        "            if ! ok; then echo \"!! md5 still wrong: $(md5sum \"${file}\")\" >&2; exit 1; fi\n"
+    ));
+    o.push_str("        fi\n");
+    o.push_str("    fi\n");
+    o.push_str("fi\n");
+}
+
 /// Render the self-contained **main** build script for one package.
 ///
 /// Each package gets its own script so packages can be built in parallel. The
@@ -153,7 +197,10 @@ pub fn render_package_shell(plan: &BuildPlan, pkg: &PackageBuild) -> String {
         "BUILD_DIR=\"${{BUILD_DIR:-{}}}\"\n",
         plan.build_dir
     ));
-    o.push_str("HISTORY_FILE=\"${HISTORY_FILE:-/var/lib/blfs-build-history}\"\n");
+    o.push_str(&format!(
+        "HISTORY_FILE=\"${{HISTORY_FILE:-{}}}\"\n",
+        plan.history_file
+    ));
     o.push_str(&format!(
         "SKIP_HISTORY=\"${{SKIP_HISTORY:-{}}}\"\n",
         if plan.history_check_enabled { 0 } else { 1 }
@@ -192,6 +239,20 @@ pub fn render_package_shell(plan: &BuildPlan, pkg: &PackageBuild) -> String {
     } else {
         o.push_str("URL=\"\"\nFILE=\"\"\nMD5=\"\"\n");
     }
+    // Extra archives (e.g. the book's "Additional Downloads" documentation
+    // tarballs) get their own URL/FILE/MD5 variables and download blocks.
+    for (i, dl) in pkg.extra_downloads.iter().enumerate() {
+        let n = i + 2;
+        o.push_str(&format!("URL{n}=\"{}\"\n", dl.url.as_deref().unwrap_or("")));
+        o.push_str(&format!(
+            "FILE{n}=\"{}\"\n",
+            dl.filename.as_deref().unwrap_or("")
+        ));
+        o.push_str(&format!(
+            "MD5{n}=\"{}\"\n",
+            dl.md5sum.as_deref().unwrap_or("")
+        ));
+    }
 
     if pkg.manual {
         o.push('\n');
@@ -213,36 +274,19 @@ pub fn render_package_shell(plan: &BuildPlan, pkg: &PackageBuild) -> String {
 
     o.push('\n');
     o.push_str("# --- download + verify ---\n");
-    o.push_str("if [ -n \"$URL\" ]; then\n");
-    o.push_str("    cd \"$SOURCES_DIR\"\n");
-    o.push_str("    [ \"$CHECKSUMS\" = \"1\" ] || MD5=\"\"\n");
-    o.push_str("    ok() { [ -n \"$MD5\" ] && [ \"$(md5sum \"$FILE\" | awk '{print $1}')\" = \"$MD5\" ]; }\n");
-    o.push_str("    if [ -f \"$FILE\" ] && { [ -z \"$MD5\" ] || ok; }; then\n");
-    o.push_str("        echo \"==> $FILE present (checksum ok / none)\"\n");
-    o.push_str("    else\n");
-    o.push_str("        echo \"==> downloading $URL\"\n");
-    o.push_str("        rm -f \"$FILE\"\n");
-    o.push_str(
-        "        if command -v wget >/dev/null 2>&1; then wget -q -c -O \"$FILE\" \"$URL\"\n",
-    );
-    o.push_str(
-        "        elif command -v curl >/dev/null 2>&1; then curl -fsSL -o \"$FILE\" \"$URL\"\n",
-    );
-    o.push_str("        else echo \"!! need wget or curl to download\" >&2; exit 1; fi\n");
-    o.push_str("        if [ -n \"$MD5\" ] && ! ok; then\n");
-    o.push_str("            echo \"!! md5 mismatch — retrying once\" >&2\n");
-    o.push_str("            rm -f \"$FILE\"\n");
-    o.push_str(
-        "            if command -v wget >/dev/null 2>&1; then wget -q -c -O \"$FILE\" \"$URL\"\n",
-    );
-    o.push_str(
-        "            elif command -v curl >/dev/null 2>&1; then curl -fsSL -o \"$FILE\" \"$URL\"\n",
-    );
-    o.push_str("            fi\n");
-    o.push_str("            if ! ok; then echo \"!! md5 still wrong: $(md5sum \"$FILE\")\" >&2; exit 1; fi\n");
-    o.push_str("        fi\n");
-    o.push_str("    fi\n");
-    o.push_str("fi\n");
+    push_download_block(&mut o, "URL", "FILE", "MD5");
+    for i in 0..pkg.extra_downloads.len() {
+        let n = i + 2;
+        o.push_str(&format!(
+            "\n# --- download extra {n} (e.g. documentation) ---\n"
+        ));
+        push_download_block(
+            &mut o,
+            &format!("URL{n}"),
+            &format!("FILE{n}"),
+            &format!("MD5{n}"),
+        );
+    }
 
     o.push('\n');
     o.push_str("# --- extract ---\n");
@@ -419,6 +463,7 @@ mod tests {
                         filename: Some("base-1.0.tar.xz".into()),
                         size: Some("4 MB".into()),
                     }),
+                    extra_downloads: Vec::new(),
                     deps: Vec::new(),
                 },
                 PackageBuild {
@@ -433,6 +478,7 @@ mod tests {
                     }],
                     manual: false,
                     download: None,
+                    extra_downloads: Vec::new(),
                     deps: vec!["base".into()],
                 },
                 PackageBuild {
@@ -441,6 +487,7 @@ mod tests {
                     steps: Vec::new(),
                     manual: true,
                     download: None,
+                    extra_downloads: Vec::new(),
                     deps: Vec::new(),
                 },
             ],
@@ -450,7 +497,73 @@ mod tests {
             checksums_enabled: true,
             history_check_enabled: true,
             overcommit_pct: 20,
+            history_file: "/var/lib/blfs-build-history".into(),
         }
+    }
+
+    #[test]
+    fn extra_downloads_get_their_own_blocks() {
+        let mut p = plan();
+        p.packages[0].extra_downloads = vec![Download {
+            url: Some("https://example.org/p-docs-1.0.tar.xz".into()),
+            md5sum: None,
+            filename: Some("p-docs-1.0.tar.xz".into()),
+            size: None,
+        }];
+        let sh = render_package_shell(&p, &p.packages[0]);
+        // Extra archive variables + its own download block.
+        assert!(sh.contains("URL2=\"https://example.org/p-docs-1.0.tar.xz\""));
+        assert!(sh.contains("FILE2=\"p-docs-1.0.tar.xz\""));
+        assert!(sh.contains("MD52=\"\""));
+        assert!(sh.contains("if [ -n \"$URL2\" ]; then"));
+        assert!(sh.contains("wget -q -c -O \"$FILE2\" \"$URL2\""));
+        // The main block is intact and references the right shell variables.
+        assert!(sh.contains("echo \"==> $FILE present (checksum ok / none)\""));
+        assert!(sh.contains("echo \"==> downloading $URL\""));
+        assert!(sh.contains("echo \"==> downloading $URL2\""));
+        // The script is valid bash.
+        let out = std::process::Command::new("bash")
+            .args(["-n", "-c", &sh])
+            .output()
+            .expect("bash -n runs");
+        assert!(
+            out.status.success(),
+            "syntax failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    #[test]
+    fn history_file_and_config_steps_come_from_the_plan() {
+        let mut p = plan();
+        p.history_file = "/tmp/custom-history".into();
+        p.packages[0].steps.push(BuildStep {
+            revision: None,
+            role: Role::User,
+            kind: StepKind::Config,
+            command: "sed -i s/old/new/ /etc/pam.d/x".into(),
+            manual: false,
+        });
+        p.packages[0].steps.push(BuildStep {
+            revision: None,
+            role: Role::Root,
+            kind: StepKind::Config,
+            command: "install -vdm755 /etc/pam.d".into(),
+            manual: false,
+        });
+        let sh = render_package_shell(&p, &p.packages[0]);
+        assert!(sh.contains("HISTORY_FILE=\"${HISTORY_FILE:-/tmp/custom-history}\""));
+        // The user config step is inline, marked as `config`.
+        assert!(sh.contains("# (config)"));
+        assert!(sh.contains("sed -i s/old/new/ /etc/pam.d/x"));
+        // The root config step is delegated to the root companion script.
+        assert!(sh.contains("# (root) — delegated to"));
+        let scripts = render_package_root_scripts(&p, &p.packages[0]);
+        assert!(
+            scripts
+                .iter()
+                .any(|(_, root)| root.contains("install -vdm755 /etc/pam.d"))
+        );
     }
 
     #[test]
@@ -548,6 +661,7 @@ mod tests {
                 ],
                 manual: false,
                 download: None,
+                extra_downloads: Vec::new(),
                 deps: Vec::new(),
             }],
             assumed_present: Vec::new(),
@@ -556,6 +670,7 @@ mod tests {
             checksums_enabled: true,
             history_check_enabled: true,
             overcommit_pct: 20,
+            history_file: "/var/lib/blfs-build-history".into(),
         };
         let sh = render_package_shell(&p, &p.packages[0]);
         // the main script delegates the whole root run to a companion script
@@ -631,6 +746,7 @@ mod tests {
                 ],
                 manual: false,
                 download: None,
+                extra_downloads: Vec::new(),
                 deps: Vec::new(),
             }],
             assumed_present: Vec::new(),
@@ -639,6 +755,7 @@ mod tests {
             checksums_enabled: true,
             history_check_enabled: true,
             overcommit_pct: 20,
+            history_file: "/var/lib/blfs-build-history".into(),
         };
         let sh = render_package_shell(&p, &p.packages[0]);
         // two separate root runs -> two root scripts, invoked in order,
@@ -696,6 +813,7 @@ mod tests {
                     filename: Some("p-1.0.tar.xz".into()),
                     size: None,
                 }),
+                extra_downloads: Vec::new(),
                 deps: Vec::new(),
             }],
             assumed_present: Vec::new(),
@@ -704,6 +822,7 @@ mod tests {
             checksums_enabled: true,
             history_check_enabled: true,
             overcommit_pct: 20,
+            history_file: "/var/lib/blfs-build-history".into(),
         };
         let sh = render_package_shell(&p, &p.packages[0]);
         // both ../ and ../../ referenced files are copied from sources to build
