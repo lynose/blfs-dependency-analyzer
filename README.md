@@ -39,11 +39,21 @@ becomes a dependency edge with
   placeholder dependencies (`BLFS_DEPENDENCY`, …) for contributors; like
   `archive/`, they are not part of the current book and are not parsed
   (the files themselves are left untouched).
-- **Extraction directory**: generated scripts `cd` into the archive's stem
-  directory (derived from the download filename), because the tarball root
-  need not be `{name}-{version}` — Perl modules extract to
-  `Archive-Zip-1.68`, Python modules to a lower-cased `pyyaml-6.0.4`,
-  upstream tarballs like `httpd-2.4.71` keep their own name.
+- **Extraction directory**: the tarball root need not be `{name}-{version}`
+  (icu4c extracts to `icu`, Perl modules to `Archive-Zip-1.68`, Python modules
+  to a lower-cased `pyyaml-6.0.4`, upstream tarballs like `httpd-2.4.71` keep
+  their own name). Generated scripts therefore detect the extraction directory
+  **at runtime** from the archive listing itself (`tar -tf …` — the first path
+  component that is not `./`), and `cd` into it, falling back to the directory
+  derived from the download filename. Download filenames ending in `.zip` are
+  extracted with `unzip` instead (the same runtime detection uses
+  `unzip -Z1`).
+- **Entity-prefix mismatch**: a few pages name their DOCTYPE entities with a
+  different prefix than the section id (`libyaml` uses `yaml-*`, `Links` uses
+  `links-*`, `java` uses `javabin-*`, `Mako` uses lower-case `mako-*`). The
+  parser derives candidate prefixes from each file's own DOCTYPE entity names,
+  so version/URL/MD5 lookups fall back to them (exact match first, then
+  case-insensitive).
 
 - **Additional Downloads**: the book's "Additional Downloads" sections list
   extra archives (optional documentation, patch files) with inconsistent
@@ -60,8 +70,24 @@ becomes a dependency edge with
   (`--history-file`, default `/var/lib/blfs-build-history`). The runner
   checks it **once at startup** and creates it (via `$SUDO`, owned by the
   current user) when the location is not user-writable; if that fails, the
-  runner stops before building anything. Any failing package script stops the
-  whole run (running jobs are killed, dependents are reported as blocked).
+  runner stops before building anything. Successes are recorded as `NAME ok`;
+  a failing script records `NAME failed (exit N)` (EXIT trap — only on a
+  non-zero exit status), so failures are visible in the history too. When a
+  package fails, no new jobs are started; already-running jobs are allowed to
+  finish, and the run then ends, reporting the failed package and its blocked
+  dependents.
+- **Blacklist**: `gen --blacklist <file>` skips packages listed in a plain text
+  file (one name per line, blank lines and `#` comments ignored, names are
+  matched case-insensitively). A blacklisted dependency counts as *present*, so
+  its dependents are still generated and built; blacklisting the target itself is
+  an error.
+- **Step kinds**: `<screen remap="test">` marks test-only commands — they are
+  optional and **off by default**; `gen --tests` includes them, each wrapped in
+  a subshell whose output goes to a separate `<pkg>-tests.log` (directory:
+  `$TESTS_LOG_DIR`, default `/log`; the runner's `--log-dir` lands there too)
+  and a failing test never stops the build. `<screen remap="doc">` marks
+  documentation-only commands; `gen --no-doc` drops every `doc`-kind step from
+  the generated scripts.
 
 ## Getting started
 
@@ -178,6 +204,35 @@ steps are split into companion **root** scripts (invoked via `$SUDO`) so no root
 command needs a heredoc or `$SUDO` prefix. A separate `blfs-dep run <folder>`
 subcommand builds the folder in parallel (see below).
 
+| Flag | Meaning | Default |
+| --- | --- | --- |
+| `--revision <sysv\|systemd>` | Which `<screen revision="...">` variant to use; screens without a revision are always kept | `systemd` |
+| `--single` | Only the target package, no dependency closure | off |
+| `--sources-dir <dir>` | Directory source archives are downloaded to | `/sources` |
+| `--build-dir <dir>` | Directory archives are extracted and built in | `/build` |
+| `--no-checksums` | Skip MD5 verification of downloaded archives | off (checksums on) |
+| `--no-history-check` | Don't skip packages already in the build history | off (check on) |
+| `--history-file <path>` | Path of the build-history file the scripts record successes in | `/var/lib/blfs-build-history` |
+| `--no-doc` | Drop documentation-only steps (`<screen remap="doc">`, e.g. `make man -C docs`) from the scripts | off |
+| `--tests` | Include test steps (`<screen remap="test">`, e.g. `make check`); they are optional, output goes to a separate `<pkg>-tests.log` and failures don't stop the build | off (tests excluded) |
+| `--blacklist <file>` | Text file of package names (one per line, `#` comments allowed) to skip; blacklisted dependencies count as present | off |
+| `--overcommit <pct>` | Extra build jobs over the core count, in percent | `20` |
+
+Behaviour details:
+
+- **Levels**: a dependency enters the closure only if it is *active* under
+  `-l/--levels` (default `required,recommended`) and not `runtime`.
+- **Assumed present**: LFS base packages that are dependencies but not defined
+  in the book (e.g. `binutils`, `gcc`, `libevdev`) are reported on stdout — they
+  are not rebuilt. The orchestrator still schedules around them (they are not
+  in the closure, so they don't block).
+- **Root steps**: commands from `<screen role="root">` run under
+  `SUDO="${SUDO:-}"` (empty when you're already root, as in a chroot).
+- **Manual steps**: steps containing unresolved placeholders (`<replaceable>`
+  text, unknown entities) are written as comments plus an `echo` reminder, since
+  they can't be executed verbatim. A `<replaceable>` body that is itself a shell
+  expression (e.g. `$(nproc)`) needs no substitution and runs as-is.
+
 Written to `output/build-<package>-<revision>/`:
 
 ```
@@ -223,36 +278,22 @@ and distributes a budget of `nproc * (1 + overcommit/100)` build jobs (minimum
 budget, and the split is recomputed every round so a single unblocked package
 gets all the cores. Each job is launched with `MAKEFLAGS="-j<n>"` and
 `NINJAJOBS="<n>"` so the package's own `make`/`ninja` pick up the job count.
-Manual packages are skipped, and a failed package blocks its dependents (reported
-as *stuck*).
+Manual packages are skipped, and when a package fails no new jobs are started —
+already-running jobs are allowed to finish, then the run ends with the failed
+package and its blocked dependents (reported as *stuck*) listed. The terminal
+stays readable: only `START`/`OK`/`FAIL` lines are printed (all script output
+goes to the per-package logs), and while jobs are in
+flight a heartbeat line every 60 s lists the running packages and how long they
+have been running — a hung script shows up there instead of a silently dead
+runner.
 
 > **This executes the generated scripts — run it only inside the target
 > chroot/sandbox**, never on the host.
 
 | Flag | Meaning | Default |
 | --- | --- | --- |
-| `--revision <sysv\|systemd>` | Which `<screen revision="...">` variant to use; screens without a revision are always kept | `systemd` |
-| `--single` | Only the target package, no dependency closure | off |
-| `--sources-dir <dir>` | Directory source archives are downloaded to | `/sources` |
-| `--build-dir <dir>` | Directory archives are extracted and built in | `/build` |
-| `--no-checksums` | Skip MD5 verification of downloaded archives | off (checksums on) |
-| `--no-history-check` | Don't skip packages already in the build history | off (check on) |
-| `--history-file <path>` | Path of the build-history file the scripts record successes in | `/var/lib/blfs-build-history` |
-| `--overcommit <pct>` | Extra build jobs over the core count, in percent | `20` |
-
-Behaviour details:
-
-- **Levels**: a dependency enters the closure only if it is *active* under
-  `-l/--levels` (default `required,recommended`) and not `runtime`.
-- **Assumed present**: LFS base packages that are dependencies but not defined
-  in the book (e.g. `binutils`, `gcc`, `libevdev`) are reported on stdout — they
-  are not rebuilt. The orchestrator still schedules around them (they are not
-  in the closure, so they don't block).
-- **Root steps**: commands from `<screen role="root">` run under
-  `SUDO="${SUDO:-}"` (empty when you're already root, as in a chroot).
-- **Manual steps**: steps containing unresolved placeholders (`<replaceable>`
-  text, unknown entities) are written as comments plus an `echo` reminder, since
-  they can't be executed verbatim.
+| `--sandbox` | Map `systemctl start\|restart` → `enable` and `stop` → `disable` in the scripts (`BLFS_SANDBOX=1`); a chroot has no running systemd, but `enable` works offline | off |
+| `--log-dir <dir>` | Directory the per-package build logs go to (`<log-dir>/<pkg>.log`, appended — script stdout+stderr land there, the terminal only shows START/OK/FAIL; test logs from `gen --tests` go to `<log-dir>/<pkg>-tests.log`) | `/log` |
 
 > **Sibling files (`../patch`, …).** The book references patches and extra
 > archives relative to the extracted directory (`../foo.patch`). Because
@@ -350,7 +391,7 @@ graph.write_json(std::path::Path::new("output"))?;
 ## Development
 
 ```sh
-cargo test                 # 94 tests (models, entities, parser, graph, viz, build, render, runner, CLI)
+cargo test                 # 118 tests (models, entities, parser, graph, viz, build, render, runner, CLI)
 cargo clippy --all-targets # lint
 ```
 

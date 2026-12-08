@@ -1,3 +1,4 @@
+use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -47,14 +48,22 @@ struct ParseState {
     /// bridgehead: `<ulink url>` values are extra download archives.
     additional_mode: bool,
     /// The currently captured `<screen>` (only inside an installation section),
-    /// `None` when outside any `<screen>`.
-    screen: Option<(Option<String>, Role)>,
+    /// `None` when outside any `<screen>`: (revision, role, screen remap).
+    screen: Option<(Option<String>, Role, Option<String>)>,
     /// Accumulates command text while inside `<userinput>`.
     userinput: Option<String>,
     /// `remap` attribute of the current `<userinput>` (decides the step kind).
     pending_remap: Option<String>,
     /// Whether the captured command contains a `<replaceable>` placeholder.
     has_placeholder: bool,
+    /// Nesting depth of `<replaceable>` inside the current `<userinput>`.
+    replaceable_depth: usize,
+    /// Text buffer of the innermost open `<replaceable>`.
+    replaceable_buf: String,
+    /// Bodies of the `<replaceable>` elements closed so far in the current
+    /// `<userinput>` — a step is only "manual" when one of them is a real
+    /// placeholder (e.g. `wifi0`), not a shell expression (`$(nproc)`).
+    replaceables: Vec<String>,
     /// `true` when the currently captured `<screen>` lives in a "Configuration
     /// Information" section (its steps get the `config` kind).
     config_screen: bool,
@@ -163,7 +172,10 @@ fn run_events(
                         } else {
                             Role::User
                         };
-                        state.screen = Some((attr(&e, "revision"), role));
+                        // The `remap` attribute decides the step kind; it may
+                        // sit on the `<screen>` itself (`<screen remap="doc">`)
+                        // or on the `<userinput>` inside it.
+                        state.screen = Some((attr(&e, "revision"), role, attr(&e, "remap")));
                     }
                 }
                 "userinput" => {
@@ -175,6 +187,10 @@ fn run_events(
                 "replaceable" => {
                     if state.userinput.is_some() {
                         state.has_placeholder = true;
+                        state.replaceable_depth += 1;
+                        if state.replaceable_depth == 1 {
+                            state.replaceable_buf.clear();
+                        }
                     }
                 }
                 "xref" | "link" => {
@@ -212,6 +228,9 @@ fn run_events(
                 }
                 if let Some(text) = state.userinput.as_mut() {
                     text.push_str(t.as_ref());
+                    if state.replaceable_depth > 0 {
+                        state.replaceable_buf.push_str(t.as_ref());
+                    }
                 }
             }
             // Entity references arrive as their own events (quick-xml 0.42).
@@ -242,6 +261,16 @@ fn run_events(
                     state.in_installation.pop();
                     state.section_title.pop();
                 }
+                "replaceable" => {
+                    if state.replaceable_depth > 0 {
+                        state.replaceable_depth -= 1;
+                        if state.replaceable_depth == 0 {
+                            state
+                                .replaceables
+                                .push(std::mem::take(&mut state.replaceable_buf));
+                        }
+                    }
+                }
                 "title" => state.in_title = false,
                 "bridgehead" => {
                     let is_additional = state
@@ -261,25 +290,37 @@ fn run_events(
                     state.revisions.pop();
                 }
                 "screen" => {
-                    if let Some((revision, role)) = state.screen.take()
+                    if let Some((revision, role, screen_remap)) = state.screen.take()
                         && let Some(cmd) = state.userinput.take()
                         && let Some(pkg) = state.pkg_stack.last_mut()
                     {
+                        // A step is manual only when a `<replaceable>` body is a
+                        // real placeholder (`wifi0`, `<username>`, …); bodies
+                        // that are shell expressions themselves (`$(nproc)`) run
+                        // as-is.
+                        let manual = state.has_placeholder
+                            && (state.replaceables.is_empty()
+                                || state.replaceables.iter().any(|c| !is_shell_expression(c)));
                         let kind = if state.config_screen {
                             StepKind::Config
                         } else {
-                            StepKind::from_remap(state.pending_remap.as_deref())
+                            StepKind::from_remap(
+                                state.pending_remap.as_deref().or(screen_remap.as_deref()),
+                            )
                         };
                         state.pending_remap = None;
                         state.config_screen = false;
+                        state.has_placeholder = false;
+                        state.replaceables.clear();
+                        state.replaceable_buf.clear();
+                        state.replaceable_depth = 0;
                         pkg.installation.push(BuildStep {
                             revision,
                             role,
                             kind,
                             command: cmd.trim().to_string(),
-                            manual: state.has_placeholder,
+                            manual,
                         });
-                        state.has_placeholder = false;
                     }
                 }
                 _ => {}
@@ -328,6 +369,11 @@ pub fn parse_book(book: &Path) -> Result<Vec<Package>, String> {
 
     let mut packages: Vec<Package> = Vec::new();
     let mut failed: Vec<(PathBuf, String)> = Vec::new();
+    // source file -> candidate entity prefixes derived from that file's own
+    // DOCTYPE entity names. The book's entity prefix need not equal the
+    // package id (`libyaml`'s entities are `yaml-*`, `Links`' are `links-*`,
+    // `java`'s are `javabin-*`); lookups fall back to these prefixes.
+    let mut prefixes_by_source: HashMap<String, BTreeSet<String>> = HashMap::new();
     for file in walk_xml_files(book) {
         let Ok(data) = fs::read(&file) else {
             failed.push((file, "unreadable".into()));
@@ -336,6 +382,12 @@ pub fn parse_book(book: &Path) -> Result<Vec<Package>, String> {
         // Merge the file's own DOCTYPE entities (per-file versions, etc.).
         let text = String::from_utf8_lossy(&data);
         let file_entities = Entities::from_text(&text);
+        let prefixes = file_entities.candidate_prefixes();
+        if !prefixes.is_empty() {
+            prefixes_by_source
+                .entry(file.to_string_lossy().into_owned())
+                .or_insert(prefixes);
+        }
         entities.extend(file_entities.clone());
         // Expand entity references whose value is markup containing a
         // `<screen>` element (e.g. BLFS's `&build-wheel;`): as raw XML the
@@ -350,9 +402,26 @@ pub fn parse_book(book: &Path) -> Result<Vec<Package>, String> {
         }
     }
 
+    // Resolve every package's version once (with the per-file prefix
+    // fallback), so dependency references to it show the same version.
+    let mut versions: HashMap<String, String> = HashMap::new();
+    for pkg in packages.iter() {
+        let prefixes = prefixes_by_source.get(&pkg.source);
+        if let Some(v) = resolve_with_prefixes(&pkg.name, prefixes, |k| entities.version_of(k)) {
+            versions.entry(pkg.name.clone()).or_insert(v);
+        }
+    }
+
     for pkg in packages.iter_mut() {
-        pkg.version = entities.version_of(&pkg.name);
-        if let Some(url) = entities.download_url_of(&pkg.name) {
+        let prefixes = prefixes_by_source.get(&pkg.source);
+        pkg.version = versions.get(&pkg.name).cloned();
+        // Pages that do not follow the `{pkg}-download-http` / `{pkg}-md5sum`
+        // naming (java's binary-only page: `javabin-download-binary-x64`,
+        // `javabin-bin-md5sum-x64`) fall back to a family lookup over the
+        // file's candidate entity prefixes.
+        let url = resolve_with_prefixes(&pkg.name, prefixes, |k| entities.download_url_of(k))
+            .or_else(|| prefixes.and_then(|p| entities.download_family(p)));
+        if let Some(url) = url {
             let filename = url
                 .rsplit('/')
                 .next()
@@ -360,13 +429,17 @@ pub fn parse_book(book: &Path) -> Result<Vec<Package>, String> {
                 .filter(|f| !f.is_empty());
             pkg.download = Some(crate::models::Download {
                 url: Some(url),
-                md5sum: entities.md5sum_of(&pkg.name),
+                md5sum: resolve_with_prefixes(&pkg.name, prefixes, |k| entities.md5sum_of(k))
+                    .or_else(|| prefixes.and_then(|p| entities.md5sum_family(p))),
                 filename,
-                size: entities.size_of(&pkg.name),
+                size: resolve_with_prefixes(&pkg.name, prefixes, |k| entities.size_of(k)),
             });
         }
         for dep in pkg.dependencies.iter_mut() {
-            dep.version = entities.version_of(&dep.package);
+            dep.version = versions
+                .get(&dep.package)
+                .cloned()
+                .or_else(|| entities.version_of(&dep.package));
         }
         // Resolve the entity references kept in the "Additional Downloads"
         // `<ulink url>` attribute values.
@@ -397,6 +470,37 @@ pub fn parse_book(book: &Path) -> Result<Vec<Package>, String> {
     }
 
     Ok(packages)
+}
+
+/// Resolve a package's info: try the package name itself first, then the
+/// candidate entity prefixes derived from its source file's DOCTYPE (the
+/// book's entity prefix need not equal the package id — e.g. `libyaml`'s
+/// entities are `yaml-*`, `Links`' are `links-*`, `java`'s are
+/// `javabin-*`).
+fn resolve_with_prefixes<T>(
+    name: &str,
+    prefixes: Option<&BTreeSet<String>>,
+    f: impl Fn(&str) -> Option<T>,
+) -> Option<T> {
+    if let Some(value) = f(name) {
+        return Some(value);
+    }
+    let prefixes = prefixes?;
+    for candidate in prefixes {
+        if let Some(value) = f(candidate) {
+            return Some(value);
+        }
+    }
+    None
+}
+
+/// `true` when a `<replaceable>` body is itself a shell expression that
+/// needs no substitution (`$(nproc)`, `${FOO}`, "`cmd`") — the book marks
+/// those with `<replaceable>` too, but they run as-is. Bare placeholders
+/// (`wifi0`, `<username>`, `N`, …) are not shell expressions.
+fn is_shell_expression(content: &str) -> bool {
+    let c = content.trim_start();
+    c.starts_with("$(") || c.starts_with("${") || c.starts_with('`')
 }
 
 /// Perl-module corner case: the BLFS Perl-module pages define their download
@@ -1086,5 +1190,169 @@ EOF</userinput></screen>
         let dep = &alpha.dependencies[0];
         assert_eq!(dep.package, "beta");
         assert_eq!(dep.version.as_deref(), Some("9.4"));
+    }
+
+    #[test]
+    fn parse_book_resolves_entity_prefix_from_file_doctype() {
+        // The book's entity prefix need not equal the package id: `libyaml`'s
+        // entities are `yaml-*`, `Links`' are `links-*`, `java`'s are
+        // `javabin-*`. Lookups fall back to the prefixes derived from each
+        // file's own DOCTYPE (and to a case-insensitive match).
+        let dir = std::env::temp_dir().join(format!("blfs-prefix-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("packages.ent"),
+            r#"<!ENTITY yaml-version "0.2.7">
+               <!ENTITY links-version "2.30">
+               <!ENTITY mako-version "1.4.3">
+               <!ENTITY javabin-version "25.0.5.1">"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.join("libyaml.xml"),
+            r#"<?xml version="1.0"?>
+<!DOCTYPE sect1 PUBLIC "-//OASIS//DTD DocBook XML V4.5//EN" "x.dtd" [
+  <!ENTITY yaml-download-http "https://example.org/yaml-&yaml-version;.tar.gz">
+  <!ENTITY yaml-md5sum "4ac4b82af03bd55052643ecc7685229a">
+]>
+<sect1 id="libyaml"><title>libyaml</title></sect1>"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.join("links.xml"),
+            r#"<?xml version="1.0"?>
+<!DOCTYPE sect1 PUBLIC "-//OASIS//DTD DocBook XML V4.5//EN" "x.dtd" [
+  <!ENTITY links-download-http "https://example.org/links-&links-version;.tar.bz2">
+  <!ENTITY links-md5sum "dc56041551980c74dd354cd7c2882539">
+]>
+<sect1 id="Links"><title>Links</title></sect1>"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.join("mako.xml"),
+            r#"<?xml version="1.0"?>
+<!DOCTYPE sect1 PUBLIC "-//OASIS//DTD DocBook XML V4.5//EN" "x.dtd" [
+  <!ENTITY Mako-download-http "https://example.org/mako-&mako-version;.tar.gz">
+]>
+<sect1 id="Mako"><title>Mako</title></sect1>"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.join("java.xml"),
+            r#"<?xml version="1.0"?>
+<!DOCTYPE sect1 PUBLIC "-//OASIS//DTD DocBook XML V4.5//EN" "x.dtd" [
+  <!ENTITY javabin-download-binary-x64 "https://example.org/OpenJDK-&javabin-version;-bin.tar.xz">
+  <!ENTITY javabin-bin-md5sum-x64 "6e22b3e59747a5d550749f1322deca32">
+]>
+<sect1 id="java"><title>Java</title></sect1>"#,
+        )
+        .unwrap();
+
+        let pkgs = parse_book(&dir).unwrap();
+        let _ = fs::remove_dir_all(&dir);
+
+        // libyaml: prefix `yaml` from the file's DOCTYPE.
+        let libyaml = pkgs.iter().find(|p| p.name == "libyaml").unwrap();
+        assert_eq!(libyaml.version.as_deref(), Some("0.2.7"));
+        let dl = libyaml.download.as_ref().expect("libyaml download");
+        assert_eq!(
+            dl.url.as_deref(),
+            Some("https://example.org/yaml-0.2.7.tar.gz")
+        );
+        assert_eq!(
+            dl.md5sum.as_deref(),
+            Some("4ac4b82af03bd55052643ecc7685229a")
+        );
+        assert_eq!(dl.filename.as_deref(), Some("yaml-0.2.7.tar.gz"));
+
+        // Links: prefix `links` (id differs only by case).
+        let links = pkgs.iter().find(|p| p.name == "Links").unwrap();
+        assert_eq!(links.version.as_deref(), Some("2.30"));
+        assert_eq!(
+            links.download.as_ref().and_then(|d| d.url.as_deref()),
+            Some("https://example.org/links-2.30.tar.bz2")
+        );
+
+        // Mako: id `Mako` vs the lowercase `mako-version` entity — the
+        // case-insensitive fallback resolves it.
+        let mako = pkgs.iter().find(|p| p.name == "Mako").unwrap();
+        assert_eq!(mako.version.as_deref(), Some("1.4.3"));
+
+        // java: prefix `javabin` — the version resolves; the download entity
+        // is non-standard (`javabin-download-binary-x64`), so the family
+        // lookup over the file's candidate prefixes finds it.
+        let java = pkgs.iter().find(|p| p.name == "java").unwrap();
+        assert_eq!(java.version.as_deref(), Some("25.0.5.1"));
+        let dl = java.download.as_ref().expect("java download");
+        assert_eq!(
+            dl.url.as_deref(),
+            Some("https://example.org/OpenJDK-25.0.5.1-bin.tar.xz")
+        );
+        assert_eq!(dl.filename.as_deref(), Some("OpenJDK-25.0.5.1-bin.tar.xz"));
+        assert_eq!(
+            dl.md5sum.as_deref(),
+            Some("6e22b3e59747a5d550749f1322deca32")
+        );
+    }
+
+    #[test]
+    fn screen_level_remap_sets_step_kind() {
+        // The `remap` attribute may sit on the `<screen>` itself
+        // (`<screen remap="doc">`), not only on the `<userinput>`.
+        let dir = std::env::temp_dir().join(format!("blfs-remap-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("libuv.xml"),
+            r#"<sect1 id="libuv">
+  <sect2 role="installation">
+    <screen><userinput>make</userinput></screen>
+    <screen remap="doc"><userinput>make man -C docs</userinput></screen>
+    <screen remap="test"><userinput>make check</userinput></screen>
+    <screen><userinput remap="pre">sed -i s/foo/bar/ Makefile</userinput></screen>
+  </sect2>
+</sect1>"#,
+        )
+        .unwrap();
+        let pkgs = parse_file(&dir.join("libuv.xml")).unwrap();
+        let _ = fs::remove_dir_all(&dir);
+
+        let kinds: Vec<StepKind> = pkgs[0].installation.iter().map(|s| s.kind).collect();
+        assert_eq!(
+            kinds,
+            vec![
+                StepKind::Build,
+                StepKind::Doc,
+                StepKind::Test,
+                StepKind::Pre
+            ]
+        );
+    }
+
+    #[test]
+    fn replaceable_shell_expression_is_not_a_placeholder() {
+        // A `<replaceable>` body that is itself a shell expression
+        // (`$(nproc)`) needs no substitution — the step stays executable.
+        // Bare placeholders (`wifi0`, `<username>`) make the step manual.
+        let dir = std::env::temp_dir().join(format!("blfs-replaceable-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("boost.xml"),
+            r#"<sect1 id="boost">
+  <sect2 role="installation">
+    <screen><userinput>./b2 stage -j<replaceable>$(nproc)</replaceable></userinput></screen>
+    <screen><userinput>iwconfig <replaceable>wifi0</replaceable> mode ad-hoc</userinput></screen>
+    <screen><userinput>useradd -m <replaceable>&lt;username&gt;</replaceable></userinput></screen>
+  </sect2>
+</sect1>"#,
+        )
+        .unwrap();
+        let pkgs = parse_file(&dir.join("boost.xml")).unwrap();
+        let _ = fs::remove_dir_all(&dir);
+
+        let manuals: Vec<bool> = pkgs[0].installation.iter().map(|s| s.manual).collect();
+        assert_eq!(manuals, vec![false, true, true]);
     }
 }

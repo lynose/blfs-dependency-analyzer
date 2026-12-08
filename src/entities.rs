@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::path::Path;
 
@@ -93,6 +93,53 @@ impl Entities {
         self.map.get(name).map(String::as_str)
     }
 
+    /// All defined general entity names (for prefix derivation).
+    pub fn names(&self) -> impl Iterator<Item = &str> + '_ {
+        self.map.keys().map(String::as_str)
+    }
+
+    /// Candidate entity prefixes derived from this table's entity names:
+    /// the segments before the first marker keyword (`yaml-download-http`
+    /// → `yaml`, `javabin-download-binary-x64` → `javabin`). The book's
+    /// entity prefix need not equal the package id (`libyaml`'s entities
+    /// are `yaml-*`, `Links`' are `links-*`, `java`'s are `javabin-*`),
+    /// so `parse_book` falls back to these when `{id}-version` &c. are
+    /// missing. Sorted and deterministic; a marker in the first segment
+    /// yields no prefix.
+    pub fn candidate_prefixes(&self) -> BTreeSet<String> {
+        let mut out = BTreeSet::new();
+        for name in self.map.keys() {
+            let segs: Vec<&str> = name.split('-').collect();
+            if let Some(i) = segs
+                .iter()
+                .position(|s| PREFIX_MARKERS.iter().any(|m| s.eq_ignore_ascii_case(m)))
+                && i > 0
+            {
+                let prefix = segs[..i].join("-");
+                // `my-download-http`/`my-md5sum` are the Perl-module pages'
+                // convention names (handled by `attach_file_local_download`),
+                // not a package prefix — never derive "my" from them.
+                if !prefix.eq_ignore_ascii_case("my") {
+                    out.insert(prefix);
+                }
+            }
+        }
+        out
+    }
+
+    /// `resolved` with a case-insensitive fallback: the book's entity
+    /// prefix need not match the package id's capitalization (`Mako` vs
+    /// the `mako-version` entity in `packages.ent`), so a lookup that
+    /// misses the exact name tries the case-insensitive match. The exact
+    /// match always wins.
+    fn resolved_fallback(&self, name: &str) -> Option<String> {
+        if let Some(value) = self.resolved(name, 0) {
+            return Some(value);
+        }
+        let key = self.map.keys().find(|k| k.eq_ignore_ascii_case(name))?;
+        self.resolved(key, 0)
+    }
+
     /// Resolve an entity value, expanding nested `&name;` references and
     /// `%name;` parameter references.
     pub fn resolved(&self, name: &str, depth: usize) -> Option<String> {
@@ -124,13 +171,13 @@ impl Entities {
 
     /// Resolve the version of `pkg` via its `{pkg}-version` entity.
     pub fn version_of(&self, pkg: &str) -> Option<String> {
-        self.resolved(&format!("{pkg}-version"), 0)
+        self.resolved_fallback(&format!("{pkg}-version"))
     }
 
     /// Resolve the source-archive URL of `pkg` via its `{pkg}-download-http`
     /// entity. Blank values (some books define `" "`) are treated as absent.
     pub fn download_url_of(&self, pkg: &str) -> Option<String> {
-        self.resolved(&format!("{pkg}-download-http"), 0)
+        self.resolved_fallback(&format!("{pkg}-download-http"))
             .map(|v| v.trim().to_string())
             .filter(|v| !v.is_empty())
     }
@@ -141,7 +188,7 @@ impl Entities {
     /// entities like `<!ENTITY PyYAML-md5sum "&PyYAML-md5sum;">`, which
     /// must not pretend to verify anything.
     pub fn md5sum_of(&self, pkg: &str) -> Option<String> {
-        self.resolved(&format!("{pkg}-md5sum"), 0)
+        self.resolved_fallback(&format!("{pkg}-md5sum"))
             .map(|v| v.trim().to_string())
             .filter(|v| !v.is_empty() && Self::is_md5(v))
     }
@@ -153,9 +200,70 @@ impl Entities {
 
     /// Resolve the human-readable size of `pkg` via its `{pkg}-size` entity.
     pub fn size_of(&self, pkg: &str) -> Option<String> {
-        self.resolved(&format!("{pkg}-size"), 0)
+        self.resolved_fallback(&format!("{pkg}-size"))
             .map(|v| v.trim().to_string())
             .filter(|v| !v.is_empty())
+    }
+
+    /// Fallback lookup for pages that do not follow the `{pkg}-download-http`
+    /// / `{pkg}-md5sum` naming convention — e.g. java's binary-only page
+    /// defines `javabin-download-binary-x64` and `javabin-bin-md5sum-x64`.
+    /// Finds entity names that start with one of the file's candidate
+    /// prefixes and contain `marker` as a `-`-separated segment; returns a
+    /// value only when every accepted match agrees on exactly one value
+    /// (ambiguous families — e.g. per-architecture variants with different
+    /// values — stay unresolved).
+    pub fn family_value(
+        &self,
+        prefixes: &BTreeSet<String>,
+        marker: &str,
+        accept: impl Fn(&str) -> bool,
+    ) -> Option<String> {
+        let mut found: Option<String> = None;
+        for name in self.map.keys() {
+            let matches_prefix = prefixes.iter().any(|p| name.starts_with(&format!("{p}-")));
+            if !matches_prefix || !name.split('-').any(|s| s.eq_ignore_ascii_case(marker)) {
+                continue;
+            }
+            let Some(value) = self.resolved(name, 0).map(|v| v.trim().to_string()) else {
+                continue;
+            };
+            if value.is_empty() || !accept(&value) {
+                continue;
+            }
+            match found {
+                None => found = Some(value),
+                Some(ref existing) if existing == &value => {}
+                Some(_) => return None,
+            }
+        }
+        found
+    }
+
+    /// Family fallback for download URLs (see [`family_value`]): e.g. java's
+    /// `javabin-download-binary-x64`. The value must be an archive URL.
+    pub fn download_family(&self, prefixes: &BTreeSet<String>) -> Option<String> {
+        self.family_value(prefixes, "download", Self::is_archive_url)
+    }
+
+    /// Family fallback for MD5 checksums (see [`family_value`]): e.g. java's
+    /// `javabin-bin-md5sum-x64`. The value must be a valid MD5.
+    pub fn md5sum_family(&self, prefixes: &BTreeSet<String>) -> Option<String> {
+        self.family_value(prefixes, "md5sum", Self::is_md5)
+    }
+
+    /// `true` when `value` is an http(s)/ftp URL ending in a known archive
+    /// extension — used to tell a real download URL apart from directory
+    /// helper entities (java's `anduin-download` points at a directory).
+    pub fn is_archive_url(value: &str) -> bool {
+        const EXTS: [&str; 8] = [
+            ".tar.gz", ".tar.xz", ".tar.bz2", ".tar.zst", ".tgz", ".tar", ".zip", ".txz",
+        ];
+        let lower = value.to_ascii_lowercase();
+        let scheme_ok = lower.starts_with("http://")
+            || lower.starts_with("https://")
+            || lower.starts_with("ftp://");
+        scheme_ok && EXTS.iter().any(|e| lower.ends_with(e))
     }
 
     /// Expand every `entity` reference in `text` (e.g. a build command),
@@ -242,6 +350,19 @@ fn entity_re() -> Regex {
     // don't match because of the leading character class.
     Regex::new(r#"<!ENTITY\s+([A-Za-z][A-Za-z0-9_-]*)\s+"([^"]*)"#).expect("static regex compiles")
 }
+
+/// Marker segments of BLFS entity names: the segments before the first
+/// marker form the entity prefix of the package a file describes. Used by
+/// [`Entities::candidate_prefixes`].
+const PREFIX_MARKERS: [&str; 7] = [
+    "version",
+    "download",
+    "md5sum",
+    "size",
+    "buildsize",
+    "time",
+    "patch",
+];
 
 fn param_entity_re() -> Regex {
     // Matches `<!ENTITY % name "value">` (literal values only; the book's
@@ -390,6 +511,55 @@ mod tests {
     }
 
     #[test]
+    fn family_lookup_finds_non_standard_download_entities() {
+        // java's binary-only page: arch-suffixed entities (`javabin-download-
+        // binary-x64`, `javabin-bin-md5sum-x64`) plus a directory-URL helper
+        // (`anduin-download`) that must not be mistaken for the archive.
+        let e = Entities::from_text(
+            r#"<!ENTITY anduin-download "https://anduin.example.org/BLFS/OpenJDK/OpenJDK-25.0.5.1">
+               <!ENTITY javabin-download-binary-x64 "https://anduin.example.org/BLFS/OpenJDK/OpenJDK-25.0.5.1/OpenJDK-25.0.5.1+2-x86_64-bin.tar.xz">
+               <!ENTITY javabin-bin-md5sum-x64 "6e22b3e59747a5d550749f1322deca32">
+               <!ENTITY javabin-bin-size-x64 "186 MB">",
+        );
+        let prefixes: BTreeSet<String> = ["anduin", "javabin", "javabin-bin"]
+            .into_iter()
+            .map(String::from)
+            .collect();
+        assert_eq!(
+            e.download_family(&prefixes).as_deref(),
+            Some("https://anduin.example.org/BLFS/OpenJDK/OpenJDK-25.0.5.1/OpenJDK-25.0.5.1+2-x86_64-bin.tar.xz")
+        );
+        assert_eq!(
+            e.md5sum_family(&prefixes).as_deref(),
+            Some("6e22b3e59747a5d550749f1322deca32")
+        );
+        // No prefixes → no family lookup.
+        assert_eq!(Entities::default().download_family(&BTreeSet::new()), None);
+    }
+
+    #[test]
+    fn family_lookup_stays_unresolved_when_ambiguous() {
+        // Two per-architecture download entities with different values are an
+        // ambiguous family — the lookup must not guess.
+        let e = Entities::from_text(
+            r#"<!ENTITY foo-download-binary-x64 "https://example.org/foo-1.0-x86_64.tar.gz">
+               <!ENTITY foo-download-binary-aarch64 "https://example.org/foo-1.0-aarch64.tar.gz">",
+        );
+        let prefixes: BTreeSet<String> = ["foo"].into_iter().map(String::from).collect();
+        assert_eq!(e.download_family(&prefixes), None);
+        // Identical values (e.g. a case-variant duplicate) are not ambiguous.
+        let dup = Entities::from_text(
+            r#"<!ENTITY bar-download-x64 "https://example.org/bar-1.0.tar.gz">
+               <!ENTITY bar-download-x86 "https://example.org/bar-1.0.tar.gz">",
+        );
+        let p: BTreeSet<String> = ["bar"].into_iter().map(String::from).collect();
+        assert_eq!(
+            dup.download_family(&p).as_deref(),
+            Some("https://example.org/bar-1.0.tar.gz")
+        );
+    }
+
+    #[test]
     fn parameter_entities_are_resolved() {
         let e = Entities::from_text(
             r#"<!ENTITY % relnum "11.3">
@@ -451,5 +621,45 @@ mod tests {
         assert_eq!(e.get("alpha-version"), Some("1.0"));
         assert_eq!(e.get("beta-version"), Some("2.0"));
         assert!(e.get("ignored").is_none());
+    }
+
+    #[test]
+    fn candidate_prefixes_derives_from_entity_names() {
+        let e = Entities::from_text(
+            r#"<!ENTITY yaml-download-http "https://example.org/yaml-0.2.7.tar.gz">
+               <!ENTITY yaml-md5sum "4ac4b82af03bd55052643ecc7685229a">
+               <!ENTITY javabin-download-binary-x64 "https://example.org/jdk.tar.xz">
+               <!ENTITY javabin-bin-md5sum-x64 "6e22b3e59747a5d550749f1322deca32">
+               <!ENTITY my-download-http "https://example.org/my-1.0.tar.gz">
+               <!ENTITY version-only-entity "1.0">
+               <!ENTITY plain-thing "x">"#,
+        );
+        let prefixes = e.candidate_prefixes();
+        // The segments before the first marker keyword form the prefix ...
+        assert!(prefixes.contains("yaml"));
+        assert!(prefixes.contains("javabin"));
+        assert!(prefixes.contains("javabin-bin"));
+        // ... but the Perl-module convention name `my` never does, a marker
+        // in the first segment yields nothing, and non-marker names too.
+        assert!(!prefixes.contains("my"));
+        assert!(!prefixes.contains("version"));
+        assert!(!prefixes.contains("plain"));
+    }
+
+    #[test]
+    fn version_lookup_falls_back_to_case_insensitive() {
+        // The book's entity prefix need not match the package id's case
+        // (`Mako` vs `mako-version`); the exact match always wins.
+        let e = Entities::from_text(
+            r#"<!ENTITY mako-version "1.4.3">
+               <!ENTITY Foo-version "1.0">
+               <!ENTITY foo-version "2.0">"#,
+        );
+        assert_eq!(e.version_of("Mako").as_deref(), Some("1.4.3"));
+        assert_eq!(e.version_of("MAKO").as_deref(), Some("1.4.3"));
+        // Exact match wins over the case-insensitive one.
+        assert_eq!(e.version_of("foo").as_deref(), Some("2.0"));
+        assert_eq!(e.version_of("Foo").as_deref(), Some("1.0"));
+        assert_eq!(e.version_of("missing"), None);
     }
 }

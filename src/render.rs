@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use regex::Regex;
 
 use crate::build::{BuildPlan, PackageBuild};
-use crate::models::{BuildStep, Role};
+use crate::models::{BuildStep, Role, StepKind};
 
 /// One "emission" of the per-package **main** script: either a run of steps
 /// that are executed inline (user-context steps and manual/placeholder steps),
@@ -37,6 +37,41 @@ fn referenced_source_files(steps: &[BuildStep]) -> Vec<String> {
         }
     }
     set.into_iter().collect()
+}
+
+/// Plumbing for scripts that contain test steps (`remap="test"`): test output
+/// is redirected to a separate per-package log file (`<pkg>-tests.log`; default
+/// dir `/log`, overridable via `TESTS_LOG_DIR` or a full `TESTS_LOG` path),
+/// and a failing test does not stop the build.
+fn push_tests_log_vars(o: &mut String, tests_log: &str) {
+    o.push_str("# Test steps are optional (gen --tests): their output goes to a\n");
+    o.push_str("# separate log file and a failing test does not stop the build.\n");
+    o.push_str("TESTS_LOG_DIR=\"${TESTS_LOG_DIR:-/log}\"\n");
+    o.push_str(&format!("TESTS_LOG=\"${{TESTS_LOG:-{tests_log}}}\"\n"));
+    o.push_str("mkdir -p \"$(dirname \"$TESTS_LOG\")\" 2>/dev/null || true\n");
+}
+
+/// Append one non-manual step. Test steps are optional: they run in a
+/// subshell whose output is redirected to `$TESTS_LOG`, and a failing test
+/// does not stop the build (the package still records success). All other
+/// steps run verbatim.
+fn push_step(o: &mut String, step: &BuildStep) {
+    if step.kind == StepKind::Test {
+        // A subshell (not a brace group): `exit` inside a test command must
+        // not terminate the whole script.
+        o.push_str("(\n");
+        for line in step.command.lines() {
+            o.push_str(line);
+            o.push('\n');
+        }
+        o.push_str(") >>\"$TESTS_LOG\" 2>&1 || echo \"!! tests failed (exit $?) — see $TESTS_LOG\" >&2\n\n");
+    } else {
+        for line in step.command.lines() {
+            o.push_str(line);
+            o.push('\n');
+        }
+        o.push('\n');
+    }
 }
 
 /// Split a package's ordered steps into consecutive same-role runs.
@@ -153,6 +188,61 @@ fn push_download_block(o: &mut String, url: &str, file: &str, md5: &str) {
     o.push_str("fi\n");
 }
 
+/// The chroot/sandbox guard for generated scripts: `systemctl start|stop`
+/// cannot work in a chroot (no systemd is running as PID 1), while
+/// `systemctl enable` works offline. With `BLFS_SANDBOX=1`, a shell function
+/// maps `start|restart` → `enable` and `stop` → `disable`; everything else
+/// passes through to the real `systemctl`.
+fn push_sandbox_guard(o: &mut String) {
+    o.push_str("# Sandbox mode (BLFS_SANDBOX=1): systemctl start/stop need a running\n");
+    o.push_str("# systemd, which a chroot does not have — map them to enable/disable.\n");
+    o.push_str("if [ \"${BLFS_SANDBOX:-0}\" = \"1\" ]; then\n");
+    o.push_str("    systemctl() {\n");
+    o.push_str("        case \"${1:-}\" in\n");
+    o.push_str("            start|restart) shift; command systemctl enable \"$@\" >/dev/null 2>&1 || true ;;\n");
+    o.push_str(
+        "            stop) shift; command systemctl disable \"$@\" >/dev/null 2>&1 || true ;;\n",
+    );
+    o.push_str("            *) command systemctl \"$@\" ;;\n");
+    o.push_str("        esac\n");
+    o.push_str("    }\n");
+    o.push_str("fi\n");
+}
+
+/// Emit the extract block for the main archive: `.zip` files are extracted
+/// with `unzip`, everything else with `tar`. The top-level directory is
+/// detected from the archive listing itself (the archive root need not be
+/// `{name}-{version}` — e.g. icu4c extracts to `icu`), falling back to
+/// `$SRC_DIR`.
+fn push_extract_block(o: &mut String, filename: Option<&str>) {
+    let is_zip = filename
+        .map(|f| f.to_ascii_lowercase().ends_with(".zip"))
+        .unwrap_or(false);
+    o.push_str("# --- extract ---\n");
+    o.push_str("if [ -n \"$URL\" ]; then\n");
+    o.push_str("    mkdir -p \"$BUILD_DIR\"\n");
+    o.push_str("    # Where does this archive extract to? The archive listing is the\n");
+    o.push_str("    # ground truth: the first path component that is not \".\" is the\n");
+    o.push_str("    # directory the extractor creates — it may differ from the file\n");
+    o.push_str("    # stem (e.g. icu4c extracts to `icu`). Fall back to $SRC_DIR.\n");
+    if is_zip {
+        o.push_str("    command -v unzip >/dev/null 2>&1 || { echo \"!! unzip is required for $FILE\" >&2; exit 1; }\n");
+        o.push_str("    TOP=\"$(unzip -Z1 \"$SOURCES_DIR/$FILE\" 2>/dev/null | sed 's|^\\./||' | grep -m1 -v -e '^$' -e '^\\.$' | cut -d/ -f1 || true)\"\n");
+    } else {
+        o.push_str("    TOP=\"$(tar -tf \"$SOURCES_DIR/$FILE\" 2>/dev/null | sed 's|^\\./||' | grep -m1 -v -e '^$' -e '^\\.$' | cut -d/ -f1 || true)\"\n");
+    }
+    o.push_str("    case \"$TOP\" in\n");
+    o.push_str("        \"\"|.|..|/*) TOP=\"$SRC_DIR\" ;;\n");
+    o.push_str("    esac\n");
+    o.push_str("    rm -rf \"$BUILD_DIR/$TOP\"\n");
+    if is_zip {
+        o.push_str("    unzip -q -o \"$SOURCES_DIR/$FILE\" -d \"$BUILD_DIR\"\n");
+    } else {
+        o.push_str("    tar -xf \"$SOURCES_DIR/$FILE\" -C \"$BUILD_DIR\"\n");
+    }
+    o.push_str("    cd \"$BUILD_DIR/$TOP\" 2>/dev/null || cd \"$BUILD_DIR\"\n");
+}
+
 /// Render the self-contained **main** build script for one package.
 ///
 /// Each package gets its own script so packages can be built in parallel. The
@@ -227,7 +317,18 @@ pub fn render_package_shell(plan: &BuildPlan, pkg: &PackageBuild) -> String {
         .map(archive_stem)
         .unwrap_or_else(|| "$NAME".to_string());
     o.push_str(&format!("SRC_DIR=\"{src_dir}\"\n"));
+    if pkg
+        .steps
+        .iter()
+        .any(|s| s.kind == StepKind::Test && !s.manual)
+    {
+        push_tests_log_vars(&mut o, "$TESTS_LOG_DIR/$PKG-tests.log");
+    }
     o.push_str("HERE=\"$(cd \"$(dirname \"${BASH_SOURCE[0]}\")\" && pwd)\"\n");
+    push_sandbox_guard(&mut o);
+    // Record failures in the build history too. The EXIT trap also fires on
+    // success, so only non-zero exits are recorded (with their exit status).
+    o.push_str("trap '{ st=$?; if [ \"$SKIP_HISTORY\" = \"0\" ] && [ \"$st\" -ne 0 ]; then echo \"$NAME failed (exit $st)\" >> \"$HISTORY_FILE\" 2>/dev/null || true; fi; }' EXIT\n");
 
     if let Some(dl) = &pkg.download {
         o.push_str(&format!("URL=\"{}\"\n", dl.url.as_deref().unwrap_or("")));
@@ -289,12 +390,10 @@ pub fn render_package_shell(plan: &BuildPlan, pkg: &PackageBuild) -> String {
     }
 
     o.push('\n');
-    o.push_str("# --- extract ---\n");
-    o.push_str("if [ -n \"$URL\" ]; then\n");
-    o.push_str("    mkdir -p \"$BUILD_DIR\"\n");
-    o.push_str("    rm -rf \"$BUILD_DIR/$SRC_DIR\"\n");
-    o.push_str("    tar -xf \"$SOURCES_DIR/$FILE\" -C \"$BUILD_DIR\"\n");
-    o.push_str("    cd \"$BUILD_DIR/$SRC_DIR\"\n");
+    push_extract_block(
+        &mut o,
+        pkg.download.as_ref().and_then(|d| d.filename.as_deref()),
+    );
     let refs = referenced_source_files(&pkg.steps);
     if !refs.is_empty() {
         o.push_str(
@@ -330,11 +429,7 @@ pub fn render_package_shell(plan: &BuildPlan, pkg: &PackageBuild) -> String {
                         ));
                     } else {
                         o.push_str(&format!("# ({marker})\n"));
-                        for line in step.command.lines() {
-                            o.push_str(line);
-                            o.push('\n');
-                        }
-                        o.push('\n');
+                        push_step(&mut o, step);
                     }
                 }
             }
@@ -382,13 +477,14 @@ pub fn render_package_root_scripts(plan: &BuildPlan, pkg: &PackageBuild) -> Vec<
                 "# Runs as root, in the package build dir (CWD inherited from the main script).\n",
             );
             r.push_str("set -euo pipefail\n\n");
+            // sudo strips the environment, so the root script carries its own guard.
+            push_sandbox_guard(&mut r);
+            if steps.iter().any(|s| s.kind == StepKind::Test) {
+                push_tests_log_vars(&mut r, &format!("$TESTS_LOG_DIR/{name}-tests.log"));
+            }
             for step in steps {
                 r.push_str(&format!("# (root {})\n", step.kind.as_str()));
-                for line in step.command.lines() {
-                    r.push_str(line);
-                    r.push('\n');
-                }
-                r.push('\n');
+                push_step(&mut r, step);
             }
             out.push((root_script.clone(), r));
         }
@@ -593,10 +689,12 @@ mod tests {
         assert!(sh.contains("md5 still wrong"));
         // extract
         assert!(sh.contains("tar -xf \"$SOURCES_DIR/$FILE\" -C \"$BUILD_DIR\""));
-        // the extraction dir comes from the archive filename stem, not $NAME
+        // the extraction dir comes from the archive listing at runtime (the
+        // file stem is only the fallback)
         assert!(sh.contains("SRC_DIR=\"base-1.0\""));
-        assert!(sh.contains("cd \"$BUILD_DIR/$SRC_DIR\""));
-        assert!(sh.contains("rm -rf \"$BUILD_DIR/$SRC_DIR\""));
+        assert!(sh.contains("TOP=\"$(tar -tf \"$SOURCES_DIR/$FILE\""));
+        assert!(sh.contains("cd \"$BUILD_DIR/$TOP\" 2>/dev/null || cd \"$BUILD_DIR\""));
+        assert!(sh.contains("rm -rf \"$BUILD_DIR/$TOP\""));
         // user steps inline (no prefix)
         assert!(sh.contains("# (build)\nmake &&\nmake check"));
         // root steps delegated to a companion root script (invoked via $SUDO)
@@ -614,7 +712,392 @@ mod tests {
     fn source_dir_falls_back_to_name_without_a_filename() {
         let sh = render_package_shell(&plan(), &plan().packages[1]); // "top": no download
         assert!(sh.contains("SRC_DIR=\"$NAME\""));
-        assert!(sh.contains("cd \"$BUILD_DIR/$SRC_DIR\""));
+        // the runtime-detected top dir falls back to $SRC_DIR
+        assert!(sh.contains("TOP=\"$(tar -tf"));
+        assert!(sh.contains("cd \"$BUILD_DIR/$TOP\" 2>/dev/null || cd \"$BUILD_DIR\""));
+    }
+
+    #[test]
+    fn sandbox_guard_and_failure_trap() {
+        let sh = render_package_shell(&plan(), &plan().packages[0]);
+        // sandbox mode maps systemctl start/stop to enable/disable
+        assert!(sh.contains("BLFS_SANDBOX"));
+        assert!(sh.contains("start|restart) shift; command systemctl enable"));
+        assert!(sh.contains("stop) shift; command systemctl disable"));
+        // failures are recorded in the build history via an EXIT trap that
+        // only fires on a non-zero exit status
+        assert!(sh.contains(
+            "trap '{ st=$?; if [ \"$SKIP_HISTORY\" = \"0\" ] && [ \"$st\" -ne 0 ]; then echo \"$NAME failed (exit $st)\""
+        ));
+        // main script + every root script are valid bash
+        let mut scripts = vec![sh];
+        scripts.extend(
+            render_package_root_scripts(&plan(), &plan().packages[0])
+                .into_iter()
+                .map(|(_, root)| root),
+        );
+        for script in scripts {
+            let out = std::process::Command::new("bash")
+                .args(["-n", "-c", &script])
+                .output()
+                .expect("bash -n runs");
+            assert!(
+                out.status.success(),
+                "syntax failed: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+    }
+
+    #[test]
+    fn root_scripts_carry_the_sandbox_guard() {
+        // sudo strips the environment, so root scripts carry their own guard.
+        let scripts = render_package_root_scripts(&plan(), &plan().packages[0]);
+        assert!(!scripts.is_empty());
+        for (_, root) in scripts {
+            assert!(root.contains("BLFS_SANDBOX"));
+            assert!(root.contains("command systemctl enable"));
+        }
+    }
+
+    /// Run a rendered package script (written to a file, as the runner does)
+    /// with the given env overrides and return its exit status.
+    fn run_script(script: &str, envs: &[(&str, &str)]) -> std::process::ExitStatus {
+        // Unique per test thread: tests run concurrently in one process.
+        let path = std::env::temp_dir().join(format!(
+            "blfs-script-{}-{:?}.sh",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::write(&path, script).expect("write script");
+        let mut cmd = std::process::Command::new("bash");
+        cmd.arg(&path);
+        for (k, v) in envs {
+            cmd.env(k, v);
+        }
+        let out = cmd
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .output()
+            .expect("bash runs");
+        let _ = std::fs::remove_file(&path);
+        if !out.status.success() {
+            eprintln!("script stderr: {}", String::from_utf8_lossy(&out.stderr));
+        }
+        out.status
+    }
+
+    #[test]
+    fn generated_scripts_record_history_on_success_and_failure() {
+        // Issue: successful builds polluted the history with "failed" lines and
+        // failing builds gave no information. The EXIT trap must record a
+        // failure only on a non-zero exit status.
+        let dir = std::env::temp_dir().join(format!("blfs-history-e2e-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let sources = dir.join("sources");
+        std::fs::create_dir_all(sources.join("goodpkg-1.0")).unwrap();
+        std::fs::create_dir_all(sources.join("badpkg-1.0")).unwrap();
+        let history = dir.join("history");
+
+        let probe = |name: &str, command: &str| PackageBuild {
+            name: name.into(),
+            version: Some("1.0".into()),
+            steps: vec![BuildStep {
+                revision: None,
+                role: Role::User,
+                kind: StepKind::Build,
+                command: command.into(),
+                manual: false,
+            }],
+            manual: false,
+            download: None,
+            extra_downloads: Vec::new(),
+            deps: Vec::new(),
+        };
+        let mut p = plan();
+        p.packages = vec![probe("goodpkg", "true"), probe("badpkg", "false")];
+
+        let sources_s = sources.to_string_lossy().into_owned();
+        let build_s = dir.join("build").to_string_lossy().into_owned();
+        let history_s = history.to_string_lossy().into_owned();
+        let envs = [
+            ("SOURCES_DIR", sources_s.as_str()),
+            ("BUILD_DIR", build_s.as_str()),
+            ("HISTORY_FILE", history_s.as_str()),
+            ("SKIP_HISTORY", "0"),
+        ];
+        let st = run_script(&render_package_shell(&p, &p.packages[0]), &envs);
+        assert!(st.success(), "goodpkg script failed: {st}");
+        assert!(!run_script(&render_package_shell(&p, &p.packages[1]), &envs).success());
+
+        let hist = std::fs::read_to_string(&history).unwrap();
+        assert!(hist.contains("goodpkg-1.0 ok"), "{hist}");
+        // A successful build must NOT record a failure ...
+        assert!(!hist.contains("goodpkg-1.0 failed"), "{hist}");
+        // ... while a failing one does, with its exit status.
+        assert!(hist.contains("badpkg-1.0 failed"), "{hist}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_steps_are_wrapped_nonfatal_with_a_separate_log() {
+        let mut p = plan();
+        p.packages[0].steps.push(BuildStep {
+            revision: None,
+            role: Role::User,
+            kind: StepKind::Test,
+            command: "make check".into(),
+            manual: false,
+        });
+        p.packages[0].steps.push(BuildStep {
+            revision: None,
+            role: Role::Root,
+            kind: StepKind::Test,
+            command: "make -C tests test".into(),
+            manual: false,
+        });
+        let sh = render_package_shell(&p, &p.packages[0]);
+        // TESTS_LOG plumbing: separate per-package log file, dir overridable.
+        assert!(sh.contains("TESTS_LOG_DIR=\"${TESTS_LOG_DIR:-/log}\""));
+        assert!(sh.contains("TESTS_LOG=\"${TESTS_LOG:-$TESTS_LOG_DIR/$PKG-tests.log}\""));
+        // The user test step is wrapped: output to $TESTS_LOG, failure non-fatal.
+        assert!(sh.contains(
+            "(\nmake check\n) >>\"$TESTS_LOG\" 2>&1 || echo \"!! tests failed (exit $?) — see $TESTS_LOG\" >&2"
+        ));
+        // Non-test steps are NOT wrapped.
+        assert!(sh.contains("# (build)\nmake &&\nmake check\n"));
+        // The root test step is delegated, and the root script carries its own
+        // plumbing + wrapping (sudo strips the environment).
+        let scripts = render_package_root_scripts(&p, &p.packages[0]);
+        assert!(scripts.iter().any(|(_, root)| {
+            root.contains("TESTS_LOG=\"${TESTS_LOG:-$TESTS_LOG_DIR/base-tests.log}\"")
+                && root.contains("(\nmake -C tests test\n) >>\"$TESTS_LOG\" 2>&1 || echo")
+        }));
+        // A package without test steps has no TESTS_LOG plumbing at all.
+        let sh2 = render_package_shell(&p, &p.packages[1]); // "top": build step only
+        assert!(!sh2.contains("TESTS_LOG"));
+    }
+
+    #[test]
+    fn failing_test_steps_do_not_stop_the_build_and_log_separately() {
+        // Test steps (`remap="test"`, gen --tests) are optional: a failing test
+        // must not fail the package, and its output goes to a separate log file.
+        let dir = std::env::temp_dir().join(format!("blfs-teststeps-e2e-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let sources = dir.join("sources");
+        std::fs::create_dir_all(sources.join("tpkg-1.0")).unwrap();
+        let logs = dir.join("logs");
+        let history = dir.join("history");
+        let marker = dir.join("continued");
+
+        let mut p = plan();
+        p.packages[0] = PackageBuild {
+            name: "tpkg".into(),
+            version: Some("1.0".into()),
+            steps: vec![
+                BuildStep {
+                    revision: None,
+                    role: Role::User,
+                    kind: StepKind::Build,
+                    command: "echo building".into(),
+                    manual: false,
+                },
+                BuildStep {
+                    revision: None,
+                    role: Role::User,
+                    kind: StepKind::Test,
+                    command: "echo test-output\nexit 3".into(),
+                    manual: false,
+                },
+                BuildStep {
+                    revision: None,
+                    role: Role::User,
+                    kind: StepKind::Build,
+                    command: format!("echo continued > '{}'", marker.display()),
+                    manual: false,
+                },
+            ],
+            manual: false,
+            download: None,
+            extra_downloads: Vec::new(),
+            deps: Vec::new(),
+        };
+
+        let sources_s = sources.to_string_lossy().into_owned();
+        let build_s = dir.join("build").to_string_lossy().into_owned();
+        let history_s = history.to_string_lossy().into_owned();
+        let logs_s = logs.to_string_lossy().into_owned();
+        let envs = [
+            ("SOURCES_DIR", sources_s.as_str()),
+            ("BUILD_DIR", build_s.as_str()),
+            ("HISTORY_FILE", history_s.as_str()),
+            ("SKIP_HISTORY", "0"),
+            ("TESTS_LOG_DIR", logs_s.as_str()),
+        ];
+        let st = run_script(&render_package_shell(&p, &p.packages[0]), &envs);
+        assert!(
+            st.success(),
+            "a failing test step must not fail the package"
+        );
+
+        // The package is recorded as successful ...
+        let hist = std::fs::read_to_string(&history).unwrap();
+        assert!(hist.contains("tpkg-1.0 ok"), "{hist}");
+        assert!(!hist.contains("tpkg-1.0 failed"), "{hist}");
+        // ... the test output went to the separate test log ...
+        let tlog = std::fs::read_to_string(logs.join("tpkg-tests.log")).unwrap();
+        assert!(tlog.contains("test-output"), "{tlog}");
+        // ... and the build continued after the failing test.
+        assert!(marker.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn top_detection_handles_plain_and_dotslash_archives() {
+        // The generated detection pipeline must find the archive's top-level
+        // directory even when the tarball prefixes entries with `./` (the
+        // common autotools `make dist` style), where a naive
+        // `head -1 | cut -d/ -f1` yields `.` and falls back to the (possibly
+        // wrong) file stem — the icu4c case.
+        let dir = std::env::temp_dir().join(format!("blfs-topdetect-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("src/icu/source")).unwrap();
+        std::fs::write(dir.join("src/icu/README"), "hi").unwrap();
+        let plain = dir.join("plain.tar");
+        let dot = dir.join("dot.tar");
+        let src = dir.join("src");
+        let tar = |out: &std::path::Path, member: &str| {
+            let status = std::process::Command::new("tar")
+                .args([
+                    "-C",
+                    src.to_str().unwrap(),
+                    "-cf",
+                    out.to_str().unwrap(),
+                    member,
+                ])
+                .status()
+                .expect("tar runs");
+            assert!(status.success());
+        };
+        tar(&plain, "icu");
+        tar(&dot, ".");
+
+        let detect = |archive: &std::path::Path| -> String {
+            // The exact pipeline the generated scripts use.
+            let script = format!(
+                "tar -tf {} 2>/dev/null | sed 's|^\\./||' | grep -m1 -v -e '^$' -e '^\\.$' | cut -d/ -f1 || true",
+                archive.display()
+            );
+            let out = std::process::Command::new("bash")
+                .arg("-c")
+                .arg(&script)
+                .output()
+                .expect("bash runs");
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+        assert_eq!(detect(&plain), "icu");
+        assert_eq!(detect(&dot), "icu");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn zip_download_gets_an_unzip_extract_block() {
+        // `.zip` archives (e.g. docbook-xml-4.5.zip) must be extracted with
+        // `unzip`, tarballs with `tar`.
+        let mut p = plan();
+        p.packages[0].download = Some(Download {
+            url: Some("https://example.org/docbook-xml-4.5.zip".into()),
+            md5sum: None,
+            filename: Some("docbook-xml-4.5.zip".into()),
+            size: None,
+        });
+        let sh = render_package_shell(&p, &p.packages[0]);
+        assert!(sh.contains("unzip -Z1"), "{sh}");
+        assert!(sh.contains("unzip -q -o"), "{sh}");
+        assert!(!sh.contains("tar -tf"), "{sh}");
+
+        let mut p = plan();
+        p.packages[0].download = Some(Download {
+            url: Some("https://example.org/base-1.0.tar.xz".into()),
+            md5sum: None,
+            filename: Some("base-1.0.tar.xz".into()),
+            size: None,
+        });
+        let sh = render_package_shell(&p, &p.packages[0]);
+        assert!(sh.contains("tar -tf"), "{sh}");
+        assert!(sh.contains("tar -xf"), "{sh}");
+        assert!(!sh.contains("unzip"), "{sh}");
+    }
+
+    #[test]
+    fn zip_extraction_end_to_end() {
+        // A real `.zip` archive in the sources dir is extracted into the
+        // build dir and the script's CWD lands in its top-level directory.
+        let zip_available = std::process::Command::new("zip")
+            .arg("--version")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if !zip_available {
+            eprintln!("skipping zip e2e: `zip` not available");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("blfs-zipe2e-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("src/docbook-xml-4.5")).unwrap();
+        std::fs::write(dir.join("src/docbook-xml-4.5/README"), "hi").unwrap();
+        let status = std::process::Command::new("zip")
+            .args(["-q", "-r", "../docbook-xml-4.5.zip", "docbook-xml-4.5"])
+            .current_dir(dir.join("src"))
+            .status()
+            .expect("zip runs");
+        assert!(status.success());
+        // The archive sits in the sources dir, as the download block expects.
+        std::fs::create_dir_all(dir.join("sources")).unwrap();
+        std::fs::rename(
+            dir.join("docbook-xml-4.5.zip"),
+            dir.join("sources").join("docbook-xml-4.5.zip"),
+        )
+        .unwrap();
+
+        let mut p = plan();
+        p.packages[0].name = "DocBook".into();
+        p.packages[0].version = None;
+        p.packages[0].steps = vec![BuildStep {
+            revision: None,
+            role: Role::User,
+            kind: StepKind::Build,
+            command: "pwd > extracted_pwd.txt".into(),
+            manual: false,
+        }];
+        p.packages[0].manual = false;
+        p.packages[0].download = Some(Download {
+            url: Some("https://example.org/docbook-xml-4.5.zip".into()),
+            md5sum: None,
+            filename: Some("docbook-xml-4.5.zip".into()),
+            size: None,
+        });
+
+        let sources_s = dir.join("sources").to_string_lossy().into_owned();
+        let build_s = dir.join("build").to_string_lossy().into_owned();
+        let history_s = dir.join("history").to_string_lossy().into_owned();
+        let envs = [
+            ("SOURCES_DIR", sources_s.as_str()),
+            ("BUILD_DIR", build_s.as_str()),
+            ("HISTORY_FILE", history_s.as_str()),
+            ("SKIP_HISTORY", "0"),
+        ];
+        let st = run_script(&render_package_shell(&p, &p.packages[0]), &envs);
+        assert!(st.success(), "zip package script failed: {st}");
+        // Extracted into the build dir, and the step ran inside the top dir.
+        assert!(dir.join("build/docbook-xml-4.5/README").is_file());
+        assert!(
+            dir.join("build/docbook-xml-4.5/extracted_pwd.txt")
+                .is_file()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

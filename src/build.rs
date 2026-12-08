@@ -1,9 +1,10 @@
 use std::collections::BTreeSet;
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
 use crate::graph::DependencyGraph;
-use crate::models::{BuildStep, Download, Level};
+use crate::models::{BuildStep, Download, Level, StepKind};
 
 /// One package of a build plan: its installation steps for the requested
 /// revision, in execution order.
@@ -48,6 +49,12 @@ pub struct GenOptions {
     pub overcommit_pct: u32,
     /// Path of the build-history file (default `/var/lib/blfs-build-history`).
     pub history_file: String,
+    /// Step kinds excluded from the plan. Test steps are optional and off by
+    /// default (`gen --tests` includes them); `--no-doc` adds `Doc`.
+    pub excluded_step_kinds: BTreeSet<StepKind>,
+    /// Lowercased package names to skip entirely (from `--blacklist`);
+    /// their dependents treat them as satisfied, like manual packages.
+    pub blacklist: BTreeSet<String>,
 }
 
 impl Default for GenOptions {
@@ -60,8 +67,26 @@ impl Default for GenOptions {
             history_check_enabled: true,
             overcommit_pct: 20,
             history_file: default_history_file(),
+            // Test steps (`remap="test"`) are optional: excluded by default,
+            // included with `gen --tests`.
+            excluded_step_kinds: [StepKind::Test].into_iter().collect(),
+            blacklist: BTreeSet::new(),
         }
     }
+}
+
+/// Read a blacklist file: one package name per line; blank lines and `#`
+/// comments are ignored. Names are lowercased for case-insensitive matching
+/// against the book's package ids (`Links` vs `links`).
+pub fn load_blacklist(path: &Path) -> Result<BTreeSet<String>, String> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| format!("reading blacklist {}: {e}", path.display()))?;
+    Ok(text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(|name| name.to_lowercase())
+        .collect())
 }
 
 /// The build plan: the source of truth that the renderers project into
@@ -138,6 +163,15 @@ impl BuildPlan {
             .get_package(target)
             .ok_or_else(|| format!("package '{target}' not found in the book"))?;
         let target_name = target_name.name.clone();
+        if opts.blacklist.contains(&target_name.to_lowercase()) {
+            return Err(format!("package '{target_name}' is blacklisted"));
+        }
+        // Blacklisted packages are skipped entirely; their dependents treat
+        // them as satisfied (like manual packages).
+        let order: Vec<String> = order
+            .into_iter()
+            .filter(|name| !opts.blacklist.contains(&name.to_lowercase()))
+            .collect();
 
         let order_set: BTreeSet<&str> = order.iter().map(String::as_str).collect();
         let mut assumed: BTreeSet<String> = BTreeSet::new();
@@ -150,6 +184,7 @@ impl BuildPlan {
                 .installation
                 .iter()
                 .filter(|s| matches_revision(s.revision.as_deref(), &opts.revision))
+                .filter(|s| !opts.excluded_step_kinds.contains(&s.kind))
                 .cloned()
                 .collect();
             let manual = steps.is_empty();
@@ -383,6 +418,7 @@ mod tests {
             history_check_enabled: false,
             overcommit_pct: 50,
             history_file: default_history_file(),
+            ..GenOptions::default()
         };
         let plan = BuildPlan::build(&graph, "a", &opts).unwrap();
         assert_eq!(plan.sources_dir, "/data/sources");
@@ -418,5 +454,141 @@ mod tests {
         assert!(back.checksums_enabled);
         assert!(back.history_check_enabled);
         assert_eq!(back.overcommit_pct, 20);
+    }
+
+    #[test]
+    fn load_blacklist_parses_comments_blank_lines_and_case() {
+        let dir = std::env::temp_dir().join(format!("blfs-blacklist-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("blacklist.txt");
+        std::fs::write(
+            &path,
+            "# packages to skip\nelogind\n\n  Links  \n# another comment\nMAKO\n",
+        )
+        .unwrap();
+
+        let bl = load_blacklist(&path).unwrap();
+        assert_eq!(bl.len(), 3);
+        assert!(bl.contains("elogind"));
+        // Names are lowercased for case-insensitive matching.
+        assert!(bl.contains("links"));
+        assert!(bl.contains("mako"));
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert!(load_blacklist(&dir.join("missing.txt")).is_err());
+    }
+
+    #[test]
+    fn blacklist_skips_packages_and_dependents_proceed() {
+        let graph = DependencyGraph::new(
+            vec![
+                pkg("top", &[("mid", Level::Required)], vec![step(None, "make")]),
+                pkg(
+                    "mid",
+                    &[("base", Level::Required)],
+                    vec![step(None, "make")],
+                ),
+                pkg("base", &[], vec![step(None, "make")]),
+            ],
+            Level::ALL.to_vec(),
+        );
+        let opts = GenOptions {
+            blacklist: ["mid".to_string()].into_iter().collect(),
+            ..GenOptions::default()
+        };
+        let plan = BuildPlan::build(&graph, "top", &opts).unwrap();
+        let names: Vec<&str> = plan.packages.iter().map(|p| p.name.as_str()).collect();
+        // `mid` is skipped; `top` proceeds (its dependency is treated as
+        // satisfied) and `base` still builds.
+        assert_eq!(names, vec!["base", "top"]);
+        let top = plan.packages.iter().find(|p| p.name == "top").unwrap();
+        assert!(!top.deps.contains(&"mid".to_string()));
+        // A blacklisted package is not reported as "assumed present" either.
+        assert!(!plan.assumed_present.contains(&"mid".to_string()));
+    }
+
+    #[test]
+    fn blacklisted_target_is_an_error() {
+        let graph = DependencyGraph::new(
+            vec![pkg("mid", &[], vec![step(None, "make")])],
+            Level::ALL.to_vec(),
+        );
+        let opts = GenOptions {
+            blacklist: ["mid".to_string()].into_iter().collect(),
+            ..GenOptions::default()
+        };
+        let err = BuildPlan::build(&graph, "mid", &opts).unwrap_err();
+        assert!(err.contains("blacklisted"), "{err}");
+    }
+
+    #[test]
+    fn excluded_step_kinds_are_filtered_from_the_plan() {
+        let graph = DependencyGraph::new(
+            vec![pkg(
+                "a",
+                &[],
+                vec![
+                    step(None, "build-cmd"),
+                    BuildStep {
+                        kind: StepKind::Doc,
+                        ..step(None, "doc-cmd")
+                    },
+                    BuildStep {
+                        kind: StepKind::Test,
+                        ..step(None, "test-cmd")
+                    },
+                ],
+            )],
+            Level::ALL.to_vec(),
+        );
+        let opts = GenOptions {
+            excluded_step_kinds: [StepKind::Doc].into_iter().collect(),
+            ..GenOptions::default()
+        };
+        let plan = BuildPlan::build(&graph, "a", &opts).unwrap();
+        let cmds: Vec<&str> = plan.packages[0]
+            .steps
+            .iter()
+            .map(|s| s.command.as_str())
+            .collect();
+        assert_eq!(cmds, vec!["build-cmd", "test-cmd"]);
+    }
+
+    #[test]
+    fn test_steps_are_excluded_by_default() {
+        // Test steps (`remap="test"`) are optional: the default plan excludes
+        // them; only an explicit inclusion keeps them.
+        let graph = DependencyGraph::new(
+            vec![pkg(
+                "a",
+                &[],
+                vec![
+                    step(None, "build-cmd"),
+                    BuildStep {
+                        kind: StepKind::Test,
+                        ..step(None, "test-cmd")
+                    },
+                ],
+            )],
+            Level::ALL.to_vec(),
+        );
+        let plan = BuildPlan::build(&graph, "a", &GenOptions::default()).unwrap();
+        let cmds: Vec<&str> = plan.packages[0]
+            .steps
+            .iter()
+            .map(|s| s.command.as_str())
+            .collect();
+        assert_eq!(cmds, vec!["build-cmd"]);
+
+        let mut opts = GenOptions::default();
+        opts.excluded_step_kinds.clear();
+        let plan = BuildPlan::build(&graph, "a", &opts).unwrap();
+        let cmds: Vec<&str> = plan.packages[0]
+            .steps
+            .iter()
+            .map(|s| s.command.as_str())
+            .collect();
+        assert_eq!(cmds, vec!["build-cmd", "test-cmd"]);
     }
 }

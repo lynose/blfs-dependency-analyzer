@@ -11,8 +11,10 @@
 //!   that can build gets all the cores,
 //! * each job is launched with `MAKEFLAGS=-j<n>` and `NINJAJOBS=<n>` so the
 //!   package's own `make`/`ninja` pick up the job count,
-//! * manual packages (no steps in the book) are skipped, and a failed package
-//!   stops the build of its dependents (reported as "stuck").
+//! * manual packages (no steps in the book) are skipped; the first failing
+//!   package stops the run: no new jobs are launched, but jobs that are
+//!   already running are allowed to finish (the run then exits non-zero, and
+//!   dependents of the failed package are reported as "stuck").
 //!
 //! The scheduling decisions are pure functions (`plan_batch`, `is_stuck`) so
 //! they can be tested without spawning anything. The actual `bash <script>`
@@ -36,6 +38,11 @@ struct RunnerConfig {
     history_file: String,
     /// Build-job budget (cores * overcommit), minimum 2.
     budget: u32,
+    /// Map `systemctl start|stop` to `enable`/`disable` in the scripts (a
+    /// chroot has no running systemd).
+    sandbox: bool,
+    /// Directory the per-package build logs go to; `None` inherits stdio.
+    log_dir: Option<String>,
 }
 
 impl RunnerConfig {
@@ -47,6 +54,8 @@ impl RunnerConfig {
             history: plan.history_check_enabled,
             history_file: plan.history_file.clone(),
             budget: budget_for(plan.overcommit_pct),
+            sandbox: false,
+            log_dir: None,
         }
     }
 }
@@ -142,6 +151,12 @@ fn budget_for(overcommit_pct: u32) -> u32 {
     budget.max(2)
 }
 
+/// While build jobs are in flight, the runner reports which packages are
+/// still running (and for how long) this often. A hung script — e.g. `sudo`
+/// waiting for a password on the tty, or a stalled download — then shows up
+/// as a growing elapsed time instead of a silently "dead" runner.
+const HEARTBEAT_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// A single launch decision: which package to start and with how many jobs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Launch {
@@ -185,6 +200,19 @@ impl Runner {
         let plan: BuildPlan =
             serde_json::from_str(&text).map_err(|e| format!("parsing {}: {e}", path.display()))?;
         Ok(Self::from_plan(plan))
+    }
+
+    /// Enable sandbox mode: the scripts map `systemctl start|stop` to
+    /// `enable`/`disable` (a chroot has no running systemd, but `enable`
+    /// works offline).
+    pub fn set_sandbox(&mut self, on: bool) {
+        self.config.sandbox = on;
+    }
+
+    /// Write each package's output+error log to `<log_dir>/<pkg>.log`
+    /// (appended). Without this, the scripts' stdio is inherited.
+    pub fn set_log_dir(&mut self, dir: String) {
+        self.config.log_dir = Some(dir);
     }
 
     /// The main script filename for a package, matching the generator.
@@ -283,8 +311,9 @@ impl Runner {
 
     /// Build every package in the plan, in parallel, inside the target
     /// chroot/sandbox. **Do not run this on the host** — it executes the
-    /// generated package scripts. Any failing package stops the whole run:
-    /// running jobs are killed and no new ones are started.
+    /// generated package scripts. The first failing package stops the run:
+    /// no new jobs are launched, but jobs that are already running are
+    /// allowed to finish; the run then exits non-zero.
     pub fn run(&self, folder: &Path) -> Result<(), String> {
         // The history file must exist and be writable before anything builds
         // (every script appends to it on success); check it once, here. The
@@ -292,6 +321,11 @@ impl Runner {
         let history_file =
             std::env::var("HISTORY_FILE").unwrap_or_else(|_| self.config.history_file.clone());
         ensure_history_file(&history_file)?;
+        // The log directory must exist before any job is spawned.
+        if let Some(log_dir) = &self.config.log_dir {
+            std::fs::create_dir_all(log_dir)
+                .map_err(|e| format!("creating log dir {log_dir}: {e}"))?;
+        }
 
         let total = self.plan.packages.len();
         // Manual packages are skipped up front (their dependents can proceed).
@@ -304,11 +338,23 @@ impl Runner {
             .collect();
         let mut failed: BTreeSet<String> = BTreeSet::new();
         let mut new_failures: Vec<String> = Vec::new();
+        // Set once a package has failed: no new jobs are launched from then
+        // on, but jobs already running are allowed to finish.
+        let mut stopped = false;
         let mut running: HashMap<String, (Child, u32)> = HashMap::new();
+        // package -> launch time, for the heartbeat; `last_beat` resets on any
+        // progress (a package finishing or being launched).
+        let mut started_at: HashMap<String, std::time::Instant> = HashMap::new();
+        let mut last_beat = std::time::Instant::now();
 
         println!(
-            "blfs-dep runner: {} package(s), budget {} build job(s)",
-            total, self.config.budget
+            "blfs-dep runner: {} package(s), budget {} build job(s){}",
+            total,
+            self.config.budget,
+            match &self.config.log_dir {
+                Some(d) => format!(", logs in {d}"),
+                None => String::new(),
+            }
         );
         println!(
             "  sources={} build={} checksums={} history={}",
@@ -330,84 +376,125 @@ impl Runner {
             }
             for (name, status, jobs) in finished {
                 running.remove(&name);
+                started_at.remove(&name);
+                last_beat = std::time::Instant::now();
                 if status.success() {
                     println!("OK    {name} (jobs={jobs})");
                     done.insert(name);
                 } else {
-                    println!("FAIL  {name} (jobs={jobs}, exit {:?})", status.code());
+                    let log_hint = match &self.config.log_dir {
+                        Some(d) => format!(" — see {d}/{name}.log"),
+                        None => String::new(),
+                    };
+                    println!(
+                        "FAIL  {name} (jobs={jobs}, exit {:?}){log_hint}",
+                        status.code()
+                    );
                     failed.insert(name.clone());
                     new_failures.push(name);
                 }
             }
 
+            // Heartbeat while jobs are in flight: which packages are running and
+            // for how long (longest first). Makes a hung script visible instead
+            // of an apparently deadlocked runner.
+            if !running.is_empty() && last_beat.elapsed() >= HEARTBEAT_EVERY {
+                last_beat = std::time::Instant::now();
+                let mut elapsed: Vec<(&String, u64)> = started_at
+                    .iter()
+                    .filter(|(name, _)| running.contains_key(*name))
+                    .map(|(name, t)| (name, t.elapsed().as_secs()))
+                    .collect();
+                elapsed.sort_by_key(|&(_, secs)| std::cmp::Reverse(secs));
+                let jobs: u32 = running.values().map(|(_, j)| *j).sum();
+                let list: Vec<String> =
+                    elapsed.iter().map(|(n, s)| format!("{n} ({s}s)")).collect();
+                println!("... {jobs} build job(s) in flight: {}", list.join(", "));
+            }
+
             if !new_failures.is_empty() {
-                // Fail fast: a failed package blocks its dependents anyway, so
-                // stop every running job instead of wasting build time.
-                let killed = running.len();
-                for (_, (mut child, _)) in running.drain() {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                }
-                let stuck = self.stuck_packages(&done, &failed);
-                return Err(format!(
-                    "{} package(s) failed: {} — killed {killed} running job(s); \
-                     blocked dependents: {}",
+                // Stop on failure: no new jobs are launched, but jobs that are
+                // already running are allowed to finish — killing them would
+                // waste the work they have done and hide their outcome.
+                stopped = true;
+                println!(
+                    "!! {} package(s) failed: {} — no new jobs will be started; \
+                     waiting for {} running job(s) to finish",
                     new_failures.len(),
                     new_failures.join(", "),
-                    if stuck.is_empty() {
-                        "(none)".to_string()
-                    } else {
-                        stuck.join(", ")
-                    }
-                ));
+                    running.len()
+                );
+                new_failures.clear();
             }
 
-            if done.len() + failed.len() >= total {
-                break;
-            }
-
-            let running_jobs: HashMap<String, u32> =
-                running.iter().map(|(k, (_, j))| (k.clone(), *j)).collect();
-            let batch = self.plan_batch(&done, &running_jobs);
-
-            if batch.is_empty() && running.is_empty() {
-                let stuck = self.stuck_packages(&done, &failed);
-                let cause = if failed.is_empty() {
-                    "a dependency is missing or unavailable".to_string()
-                } else {
-                    format!(
-                        "a dependency failed: {}",
-                        failed.iter().cloned().collect::<Vec<_>>().join(", ")
-                    )
-                };
-                return Err(format!(
-                    "cannot proceed — {cause}; blocked: {}",
-                    if stuck.is_empty() {
-                        "(none listed)".to_string()
-                    } else {
-                        stuck.join(", ")
-                    }
-                ));
-            }
-
-            for launch in batch {
-                let script: PathBuf = folder.join(self.script_name(&launch.name));
-                if !script.is_file() {
-                    return Err(format!("script not found: {}", script.display()));
+            if stopped {
+                // Only reap: once every running job has finished, stop.
+                if running.is_empty() {
+                    break;
                 }
-                let child = self.spawn(&script, launch.jobs)?;
-                println!("START {} (jobs={})", launch.name, launch.jobs);
-                running.insert(launch.name, (child, launch.jobs));
+            } else {
+                if done.len() + failed.len() >= total {
+                    break;
+                }
+
+                let running_jobs: HashMap<String, u32> =
+                    running.iter().map(|(k, (_, j))| (k.clone(), *j)).collect();
+                let batch = self.plan_batch(&done, &running_jobs);
+
+                if batch.is_empty() && running.is_empty() {
+                    let stuck = self.stuck_packages(&done, &failed);
+                    let cause = if failed.is_empty() {
+                        "a dependency is missing or unavailable".to_string()
+                    } else {
+                        format!(
+                            "a dependency failed: {}",
+                            failed.iter().cloned().collect::<Vec<_>>().join(", ")
+                        )
+                    };
+                    return Err(format!(
+                        "cannot proceed — {cause}; blocked: {}",
+                        if stuck.is_empty() {
+                            "(none listed)".to_string()
+                        } else {
+                            stuck.join(", ")
+                        }
+                    ));
+                }
+
+                for launch in batch {
+                    let script: PathBuf = folder.join(self.script_name(&launch.name));
+                    if !script.is_file() {
+                        return Err(format!("script not found: {}", script.display()));
+                    }
+                    let child = self.spawn(&launch.name, &script, launch.jobs)?;
+                    running.insert(launch.name.clone(), (child, launch.jobs));
+                    started_at.insert(launch.name.clone(), std::time::Instant::now());
+                    last_beat = std::time::Instant::now();
+                    let inflight_jobs: u32 = running.values().map(|(_, j)| *j).sum();
+                    println!(
+                        "START {} (jobs={}) — running: {} package(s), {} job(s)",
+                        launch.name,
+                        launch.jobs,
+                        running.len(),
+                        inflight_jobs
+                    );
+                }
             }
 
             std::thread::sleep(std::time::Duration::from_millis(200));
         }
 
         if !failed.is_empty() {
+            let stuck = self.stuck_packages(&done, &failed);
             return Err(format!(
-                "{} package(s) failed: {}",
+                "{} package(s) failed: {} — blocked dependents: {}",
                 failed.len(),
-                failed.iter().cloned().collect::<Vec<_>>().join(", ")
+                failed.iter().cloned().collect::<Vec<_>>().join(", "),
+                if stuck.is_empty() {
+                    "(none)".to_string()
+                } else {
+                    stuck.join(", ")
+                }
             ));
         }
         println!("all {total} package(s) built");
@@ -415,8 +502,10 @@ impl Runner {
     }
 
     /// Spawn one package script with the job count and plan config in its
-    /// environment. Stdio is inherited so progress streams to the user.
-    fn spawn(&self, script: &Path, jobs: u32) -> Result<Child, String> {
+    /// environment. Output and error go to `<log_dir>/<name>.log` (appended)
+    /// when a log dir is set, else they are inherited. Stdin is always
+    /// /dev/null, so a script that waits for input cannot hang the run.
+    fn spawn(&self, name: &str, script: &Path, jobs: u32) -> Result<Child, String> {
         let mut cmd = Command::new("bash");
         cmd.arg(script);
         cmd.current_dir(script.parent().unwrap_or_else(|| Path::new(".")));
@@ -429,10 +518,41 @@ impl Runner {
         let history_file =
             std::env::var("HISTORY_FILE").unwrap_or_else(|_| self.config.history_file.clone());
         cmd.env("HISTORY_FILE", history_file);
-        cmd.stdout(Stdio::inherit());
-        cmd.stderr(Stdio::inherit());
+        if self.config.sandbox {
+            cmd.env("BLFS_SANDBOX", "1");
+        }
+        // Test steps (`remap="test"`, gen --tests) write their output to
+        // `<log_dir>/<pkg>-tests.log` — keep them next to the build logs.
+        if let Some(log_dir) = &self.config.log_dir {
+            cmd.env("TESTS_LOG_DIR", log_dir);
+        }
+        cmd.stdin(Stdio::null());
+        match &self.config.log_dir {
+            Some(log_dir) => {
+                let log_path = Path::new(log_dir).join(format!("{name}.log"));
+                // Two append handles to the same file: one for stdout, one for
+                // stderr — both interleave into the single per-package log.
+                let out = self.open_log(&log_path)?;
+                let err = self.open_log(&log_path)?;
+                cmd.stdout(Stdio::from(out));
+                cmd.stderr(Stdio::from(err));
+            }
+            None => {
+                cmd.stdout(Stdio::inherit());
+                cmd.stderr(Stdio::inherit());
+            }
+        }
         cmd.spawn()
             .map_err(|e| format!("spawning {}: {e}", script.display()))
+    }
+
+    /// Open (creating, appending) one log file.
+    fn open_log(&self, path: &Path) -> Result<std::fs::File, String> {
+        std::fs::OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(path)
+            .map_err(|e| format!("opening log {}: {e}", path.display()))
     }
 }
 
@@ -601,5 +721,179 @@ mod tests {
         assert!(batch.iter().all(|l| l.jobs >= 2));
         let used: u32 = batch.iter().map(|l| l.jobs).sum();
         assert!(used <= r.config.budget);
+    }
+
+    // --- end-to-end tests of `Runner::run` with synthetic scripts ---
+    //
+    // These spawn trivial bash scripts written to a temp dir (never the real
+    // generated package scripts), so they are safe to run on the host.
+
+    /// A synthetic plan folder: writes one trivial script per package and
+    /// returns (folder, history path, log dir).
+    fn synthetic_folder(
+        tag: &str,
+        scripts: &[(&str, &str)],
+    ) -> (std::path::PathBuf, String, String) {
+        let dir =
+            std::env::temp_dir().join(format!("blfs-runner-e2e-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for (i, (name, body)) in scripts.iter().enumerate() {
+            std::fs::write(dir.join(format!("{:02}-{name}.sh", i + 1)), body).unwrap();
+        }
+        (
+            dir.clone(),
+            dir.join("history").to_string_lossy().into(),
+            dir.join("logs").to_string_lossy().into(),
+        )
+    }
+
+    fn e2e_runner(pkgs: Vec<PackageBuild>, history: &str, log_dir: &str) -> Runner {
+        let mut r = Runner::from_plan(BuildPlan {
+            target: pkgs.last().map(|p| p.name.clone()).unwrap_or_default(),
+            revision: "systemd".into(),
+            levels: vec![Level::Required],
+            packages: pkgs,
+            assumed_present: Vec::new(),
+            sources_dir: "/sources".into(),
+            build_dir: "/build".into(),
+            checksums_enabled: true,
+            history_check_enabled: true,
+            overcommit_pct: 20,
+            history_file: history.into(),
+        });
+        r.set_log_dir(log_dir.into());
+        r
+    }
+
+    #[test]
+    fn run_writes_per_package_logs_and_succeeds() {
+        let (dir, history, log_dir) = synthetic_folder(
+            "logs",
+            &[
+                ("a", "#!/bin/bash\necho out-a\necho err-a >&2\n"),
+                ("b", "#!/bin/bash\necho out-b\n"),
+            ],
+        );
+        let r = e2e_runner(
+            vec![pkg("a", &[], false), pkg("b", &[], false)],
+            &history,
+            &log_dir,
+        );
+        r.run(&dir).unwrap();
+
+        let a_log = std::fs::read_to_string(dir.join("logs").join("a.log")).unwrap();
+        assert!(
+            a_log.contains("out-a") && a_log.contains("err-a"),
+            "{a_log}"
+        );
+        let b_log = std::fs::read_to_string(dir.join("logs").join("b.log")).unwrap();
+        assert!(b_log.contains("out-b"), "{b_log}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn run_exports_tests_log_dir_to_scripts() {
+        // The runner exports TESTS_LOG_DIR so test steps (`gen --tests`) write
+        // `<pkg>-tests.log` next to the per-package build logs.
+        let (dir, history, log_dir) = synthetic_folder(
+            "testslogdir",
+            &[(
+                "a",
+                "#!/bin/bash\necho \"tests-log-dir=${TESTS_LOG_DIR:-unset}\"\n",
+            )],
+        );
+        let r = e2e_runner(vec![pkg("a", &[], false)], &history, &log_dir);
+        r.run(&dir).unwrap();
+
+        let a_log = std::fs::read_to_string(dir.join("logs").join("a.log")).unwrap();
+        assert!(
+            a_log.contains(&format!("tests-log-dir={log_dir}")),
+            "{a_log}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn run_stops_new_jobs_on_failure_but_lets_running_jobs_finish() {
+        // On the first failure the runner stops launching new jobs, but jobs
+        // that are already running must be allowed to finish (not killed).
+        let (dir, history, log_dir) = synthetic_folder(
+            "stopdonotkill",
+            &[
+                ("a", "#!/bin/bash\necho finished-a\n"),
+                ("bad", "#!/bin/bash\necho boom >&2\nexit 3\n"),
+                // Runs concurrently with `bad`; must complete, not be killed.
+                ("slow", "#!/bin/bash\nsleep 0.4\necho finished-slow\n"),
+                // Depends on `bad`: must never run.
+                ("dep", "#!/bin/bash\necho should-not-run >&2\nexit 0\n"),
+            ],
+        );
+        let mut r = e2e_runner(
+            vec![
+                pkg("a", &[], false),
+                pkg("bad", &[], false),
+                pkg("slow", &[], false),
+                pkg("dep", &["bad"], false),
+            ],
+            &history,
+            &log_dir,
+        );
+        // A large budget so `a`, `bad` and `slow` are all in flight at once,
+        // independently of the host core count.
+        r.config.budget = 8;
+        let err = r.run(&dir).unwrap_err();
+        assert!(err.contains("bad"), "{err}");
+        assert!(err.contains("dep"), "{err}"); // blocked dependent reported
+        // The failing script's stderr landed in its log ...
+        let bad_log = std::fs::read_to_string(dir.join("logs").join("bad.log")).unwrap();
+        assert!(bad_log.contains("boom"), "{bad_log}");
+        // ... the concurrently running `slow` job was allowed to finish ...
+        let slow_log = std::fs::read_to_string(dir.join("logs").join("slow.log")).unwrap();
+        assert!(slow_log.contains("finished-slow"), "{slow_log}");
+        // ... and the independent sibling `a` completed as well.
+        let a_log = std::fs::read_to_string(dir.join("logs").join("a.log")).unwrap();
+        assert!(a_log.contains("finished-a"), "{a_log}");
+        // The blocked dependent never ran.
+        assert!(!dir.join("logs").join("dep.log").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn run_passes_sandbox_and_job_env_to_scripts() {
+        let (dir, history, log_dir) = synthetic_folder(
+            "env",
+            &[(
+                "a",
+                "#!/bin/bash\necho \"sandbox=${BLFS_SANDBOX:-0} makeflags=${MAKEFLAGS:-none}\"\n",
+            )],
+        );
+        let mut r = e2e_runner(vec![pkg("a", &[], false)], &history, &log_dir);
+        r.set_sandbox(true);
+        r.run(&dir).unwrap();
+        let log = std::fs::read_to_string(dir.join("logs").join("a.log")).unwrap();
+        assert!(log.contains("sandbox=1"), "{log}");
+        assert!(log.contains("makeflags=-j"), "{log}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn run_does_not_hang_on_scripts_reading_stdin() {
+        // stdin is /dev/null, so a script that reads must get EOF, not block.
+        let (dir, history, log_dir) = synthetic_folder(
+            "stdin",
+            &[(
+                "a",
+                "#!/bin/bash\nread -r line; echo \"got:${line:-eof}\"\n",
+            )],
+        );
+        let r = e2e_runner(vec![pkg("a", &[], false)], &history, &log_dir);
+        // If stdin were inherited from the test harness this would block forever
+        // and the test suite would hang; stdin is /dev/null, so the script sees
+        // EOF immediately and the run completes.
+        r.run(&dir).unwrap();
+        let log = std::fs::read_to_string(dir.join("logs").join("a.log")).unwrap();
+        assert!(log.contains("got:"), "{log}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

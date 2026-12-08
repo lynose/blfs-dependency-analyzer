@@ -73,7 +73,7 @@ impl Role {
 }
 
 /// Kind of installation step, from the `<screen>` `remap` attribute.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum StepKind {
     /// Preliminary work (patching, sed fixes).

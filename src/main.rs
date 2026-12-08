@@ -1,10 +1,11 @@
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use clap::{Parser, Subcommand};
 
-use blfs_dependency_analyzer::build::{BuildPlan, GenOptions};
+use blfs_dependency_analyzer::build::{BuildPlan, GenOptions, load_blacklist};
 use blfs_dependency_analyzer::graph::DependencyGraph;
-use blfs_dependency_analyzer::models::Level;
+use blfs_dependency_analyzer::models::{Level, StepKind};
 use blfs_dependency_analyzer::{parser, render, runner, viz};
 
 #[derive(Parser)]
@@ -80,12 +81,32 @@ enum Cmd {
         /// Extra build jobs over the core count, in percent
         #[arg(long, default_value = "20")]
         overcommit: u32,
+        /// Exclude documentation-generation steps (`<screen remap="doc">`)
+        /// from the generated scripts
+        #[arg(long)]
+        no_doc: bool,
+        /// Include test steps (`<screen remap="test">`); they are optional
+        /// and off by default. Test output goes to a separate log file and a
+        /// failing test does not stop the build
+        #[arg(long)]
+        tests: bool,
+        /// File listing package names to skip (one per line, `#` comments);
+        /// their dependents treat them as satisfied
+        #[arg(long)]
+        blacklist: Option<PathBuf>,
     },
     /// Build a generated plan folder's packages in parallel (run inside the
     /// chroot/sandbox — this executes the package scripts)
     Run {
         /// The `gen` folder (e.g. output/build-xorg-server-systemd)
         folder: PathBuf,
+        /// Map `systemctl start|stop` to `enable`/`disable` in the scripts
+        /// (a chroot has no running systemd; `enable` works offline)
+        #[arg(long)]
+        sandbox: bool,
+        /// Directory the per-package build logs are written to
+        #[arg(long, default_value = "/log")]
+        log_dir: String,
     },
 }
 
@@ -198,6 +219,9 @@ fn run(cli: &Cli) -> Result<(), String> {
             no_history_check,
             history_file,
             overcommit,
+            no_doc,
+            tests,
+            blacklist,
         } => {
             let pkg = graph
                 .get_package(package)
@@ -213,6 +237,15 @@ fn run(cli: &Cli) -> Result<(), String> {
             } else {
                 graph.topological_order(&pkg.name).unwrap_or_default()
             };
+            let blacklist = match blacklist {
+                Some(path) => load_blacklist(path)?,
+                None => BTreeSet::new(),
+            };
+            let skipped_blacklist: Vec<String> = order
+                .iter()
+                .filter(|name| blacklist.contains(&name.to_lowercase()))
+                .cloned()
+                .collect();
             let opts = GenOptions {
                 revision: revision.clone(),
                 sources_dir: sources_dir.clone(),
@@ -221,6 +254,8 @@ fn run(cli: &Cli) -> Result<(), String> {
                 history_check_enabled: !no_history_check,
                 overcommit_pct: *overcommit,
                 history_file: history_file.clone(),
+                excluded_step_kinds: gen_excluded_step_kinds(*tests, *no_doc),
+                blacklist,
             };
             let plan = BuildPlan::build_from_order(&graph, &pkg.name, &opts, order)?;
 
@@ -291,9 +326,21 @@ fn run(cli: &Cli) -> Result<(), String> {
                     manual.join(", ")
                 );
             }
+            if !skipped_blacklist.is_empty() {
+                println!(
+                    "note: blacklisted (skipped): {}",
+                    skipped_blacklist.join(", ")
+                );
+            }
         }
-        Cmd::Run { folder } => {
-            let runner = runner::Runner::from_folder(folder)?;
+        Cmd::Run {
+            folder,
+            sandbox,
+            log_dir,
+        } => {
+            let mut runner = runner::Runner::from_folder(folder)?;
+            runner.set_sandbox(*sandbox);
+            runner.set_log_dir(log_dir.clone());
             runner.run(folder)?;
         }
     }
@@ -318,6 +365,21 @@ fn parse_levels(s: &str) -> Result<Vec<Level>, String> {
         out = Level::ALL.to_vec();
     }
     Ok(out)
+}
+
+/// Step kinds excluded from a generated plan. Test steps (`remap="test"`) are
+/// optional and off by default — `--tests` includes them (their output goes to
+/// a separate log and a failure does not stop the build); `--no-doc` additionally
+/// drops documentation steps.
+fn gen_excluded_step_kinds(tests: bool, no_doc: bool) -> BTreeSet<StepKind> {
+    let mut kinds = GenOptions::default().excluded_step_kinds;
+    if tests {
+        kinds.remove(&StepKind::Test);
+    }
+    if no_doc {
+        kinds.insert(StepKind::Doc);
+    }
+    kinds
 }
 
 fn format_unknown_package(graph: &DependencyGraph, name: &str) -> String {
@@ -437,5 +499,26 @@ mod tests {
         assert!(err.contains("mandatory"));
         let err = parse_levels("required, bogus").unwrap_err();
         assert!(err.contains("bogus"));
+    }
+
+    #[test]
+    fn test_steps_are_excluded_by_default_and_tests_flag_enables_them() {
+        // Default: test steps are excluded (optional feature).
+        assert_eq!(
+            gen_excluded_step_kinds(false, false),
+            [StepKind::Test].into_iter().collect()
+        );
+        // `--tests` includes them.
+        assert!(gen_excluded_step_kinds(true, false).is_empty());
+        // `--no-doc` drops doc steps in addition to the default test exclusion.
+        assert_eq!(
+            gen_excluded_step_kinds(false, true),
+            [StepKind::Test, StepKind::Doc].into_iter().collect()
+        );
+        // Both flags: only doc steps are excluded.
+        assert_eq!(
+            gen_excluded_step_kinds(true, true),
+            [StepKind::Doc].into_iter().collect()
+        );
     }
 }
