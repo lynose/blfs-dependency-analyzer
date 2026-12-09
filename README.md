@@ -54,6 +54,18 @@ becomes a dependency edge with
   parser derives candidate prefixes from each file's own DOCTYPE entity names,
   so version/URL/MD5 lookups fall back to them (exact match first, then
   case-insensitive).
+- **Family download entities**: some pages have no main download entity at all
+  — they only list per-architecture binaries (`javabin-download-binary-x64`,
+  `…-aarch64`) or omit the `-http` suffix entirely (`make-ca-download`). When
+  a package's direct lookups come up empty, the parser falls back to a
+  *family lookup*: among all entities of that file, values whose name starts
+  with a known prefix and contains the `download`/`md5sum` marker must be a
+  valid archive URL / 32-hex MD5; if all such candidates agree on one value it
+  is used, otherwise (genuinely different per-architecture URLs, e.g. the
+  `openjdk` source page) the lookup stays unresolved rather than guessing.
+  "Docs"-entity values (`pam-docs-download`) are rejected because the segment
+  between prefix and marker disqualifies them. XML comments are stripped before
+  entity scanning, so commented-out (retired) entity declarations are inert.
 
 - **Additional Downloads**: the book's "Additional Downloads" sections list
   extra archives (optional documentation, patch files) with inconsistent

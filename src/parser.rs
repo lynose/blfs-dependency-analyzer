@@ -420,7 +420,7 @@ pub fn parse_book(book: &Path) -> Result<Vec<Package>, String> {
         // `javabin-bin-md5sum-x64`) fall back to a family lookup over the
         // file's candidate entity prefixes.
         let url = resolve_with_prefixes(&pkg.name, prefixes, |k| entities.download_url_of(k))
-            .or_else(|| prefixes.and_then(|p| entities.download_family(p)));
+            .or_else(|| prefixes.and_then(|p| entities.download_family(&pkg.name, p)));
         if let Some(url) = url {
             let filename = url
                 .rsplit('/')
@@ -430,7 +430,7 @@ pub fn parse_book(book: &Path) -> Result<Vec<Package>, String> {
             pkg.download = Some(crate::models::Download {
                 url: Some(url),
                 md5sum: resolve_with_prefixes(&pkg.name, prefixes, |k| entities.md5sum_of(k))
-                    .or_else(|| prefixes.and_then(|p| entities.md5sum_family(p))),
+                    .or_else(|| prefixes.and_then(|p| entities.md5sum_family(&pkg.name, p))),
                 filename,
                 size: resolve_with_prefixes(&pkg.name, prefixes, |k| entities.size_of(k)),
             });

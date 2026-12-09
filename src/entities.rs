@@ -31,16 +31,19 @@ impl Entities {
 
     /// Parse the `<!ENTITY name "value">` and `<!ENTITY % name "value">`
     /// definitions in arbitrary text (e.g. the DOCTYPE internal subset of one
-    /// XML file).
+    /// XML file). XML comments are stripped first: the book disables entities
+    /// by commenting them out (e.g. java's retired i686 download), and a
+    /// commented-out entity is inert — it must not shadow or confuse lookups.
     pub fn from_text(text: &str) -> Self {
+        let text = comment_re().replace_all(text, "");
         let re = entity_re();
         let map: HashMap<String, String> = re
-            .captures_iter(text)
+            .captures_iter(&text)
             .map(|caps| (caps[1].to_string(), caps[2].to_string()))
             .collect();
         let pre = param_entity_re();
         let params: HashMap<String, String> = pre
-            .captures_iter(text)
+            .captures_iter(&text)
             .map(|caps| (caps[1].to_string(), caps[2].to_string()))
             .collect();
         Self { map, params }
@@ -213,16 +216,50 @@ impl Entities {
     /// value only when every accepted match agrees on exactly one value
     /// (ambiguous families — e.g. per-architecture variants with different
     /// values — stay unresolved).
+    ///
+    /// Only prefixes *related to the package id* qualify (one is a prefix of
+    /// the other, case-insensitive — `javabin` ~ `java`, `make-ca` ~
+    /// `make-ca-config`): a page's docs-entity family (`pam-docs-download`
+    /// for package `linux-pam`) must not be promoted to the main download.
+    ///
+    /// With `marker_after_prefix`, the segment directly after the prefix must
+    /// be the marker (`javabin-download-binary-x64` → `javabin-` + `download`
+    /// ✓; a docs segment in between marks an *additional* download).
     pub fn family_value(
         &self,
+        pkg: &str,
         prefixes: &BTreeSet<String>,
         marker: &str,
+        marker_after_prefix: bool,
         accept: impl Fn(&str) -> bool,
     ) -> Option<String> {
+        let pkg = pkg.to_ascii_lowercase();
+        let related: Vec<&String> = prefixes
+            .iter()
+            .filter(|p| {
+                let p = p.to_ascii_lowercase();
+                p.starts_with(&pkg) || pkg.starts_with(&p)
+            })
+            .collect();
+        if related.is_empty() {
+            return None;
+        }
         let mut found: Option<String> = None;
         for name in self.map.keys() {
-            let matches_prefix = prefixes.iter().any(|p| name.starts_with(&format!("{p}-")));
-            if !matches_prefix || !name.split('-').any(|s| s.eq_ignore_ascii_case(marker)) {
+            let Some(rest) = related
+                .iter()
+                .find_map(|p| name.strip_prefix(&format!("{p}-")))
+            else {
+                continue;
+            };
+            let marker_ok = if marker_after_prefix {
+                rest.split('-')
+                    .next()
+                    .is_some_and(|s| s.eq_ignore_ascii_case(marker))
+            } else {
+                name.split('-').any(|s| s.eq_ignore_ascii_case(marker))
+            };
+            if !marker_ok {
                 continue;
             }
             let Some(value) = self.resolved(name, 0).map(|v| v.trim().to_string()) else {
@@ -241,15 +278,19 @@ impl Entities {
     }
 
     /// Family fallback for download URLs (see [`family_value`]): e.g. java's
-    /// `javabin-download-binary-x64`. The value must be an archive URL.
-    pub fn download_family(&self, prefixes: &BTreeSet<String>) -> Option<String> {
-        self.family_value(prefixes, "download", Self::is_archive_url)
+    /// `javabin-download-binary-x64` or make-ca's `make-ca-download`. The
+    /// `download` marker must directly follow the prefix — a docs segment in
+    /// between (`pam-docs-download`) marks an *additional* download, not the
+    /// package's main one. The value must be an archive URL.
+    pub fn download_family(&self, pkg: &str, prefixes: &BTreeSet<String>) -> Option<String> {
+        self.family_value(pkg, prefixes, "download", true, Self::is_archive_url)
     }
 
     /// Family fallback for MD5 checksums (see [`family_value`]): e.g. java's
-    /// `javabin-bin-md5sum-x64`. The value must be a valid MD5.
-    pub fn md5sum_family(&self, prefixes: &BTreeSet<String>) -> Option<String> {
-        self.family_value(prefixes, "md5sum", Self::is_md5)
+    /// `javabin-bin-md5sum-x64`. The marker may sit anywhere after the
+    /// prefix. The value must be a valid MD5.
+    pub fn md5sum_family(&self, pkg: &str, prefixes: &BTreeSet<String>) -> Option<String> {
+        self.family_value(pkg, prefixes, "md5sum", false, Self::is_md5)
     }
 
     /// `true` when `value` is an http(s)/ftp URL ending in a known archive
@@ -379,6 +420,12 @@ fn param_entity_ref_re() -> Regex {
 
 fn entity_ref_re() -> Regex {
     Regex::new(r#"&([A-Za-z][A-Za-z0-9_-]*);"#).expect("static regex compiles")
+}
+
+fn comment_re() -> Regex {
+    // Matches XML comments (`<!-- ... -->`); the book comments out retired
+    // entity declarations, which must not be captured as active entities.
+    Regex::new(r"(?s)<!--.*?-->").expect("static regex compiles")
 }
 
 fn walk_ent_files(dir: &Path) -> Vec<std::path::PathBuf> {
@@ -526,15 +573,41 @@ mod tests {
             .map(String::from)
             .collect();
         assert_eq!(
-            e.download_family(&prefixes).as_deref(),
+            e.download_family("java", &prefixes).as_deref(),
             Some("https://anduin.example.org/BLFS/OpenJDK/OpenJDK-25.0.5.1/OpenJDK-25.0.5.1+2-x86_64-bin.tar.xz")
         );
         assert_eq!(
-            e.md5sum_family(&prefixes).as_deref(),
+            e.md5sum_family("java", &prefixes).as_deref(),
             Some("6e22b3e59747a5d550749f1322deca32")
         );
         // No prefixes → no family lookup.
-        assert_eq!(Entities::default().download_family(&BTreeSet::new()), None);
+        assert_eq!(Entities::default().download_family("java", &BTreeSet::new()), None);
+        // Unrelated prefixes are rejected (the family belongs to another id).
+        assert_eq!(e.download_family("other", &prefixes), None);
+    }
+
+
+    #[test]
+    fn family_download_rejects_docs_downloads_and_commented_entities() {
+        // `pam-docs-download` is an *additional* (docs) download — the docs
+        // segment between prefix and marker disqualifies it as the main one.
+        let docs = Entities::from_text(
+            r#"<!ENTITY pam-docs-download "https://example.org/Linux-PAM-1.0-docs.tar.xz">",
+        );
+        let p: BTreeSet<String> = ["pam"].into_iter().map(String::from).collect();
+        assert_eq!(docs.download_family("linux-pam", &p), None);
+        // Commented-out entity declarations are inert (the book disables
+        // retired entities by commenting them out).
+        let commented = Entities::from_text(
+            r#"<!-- <!ENTITY gone-download-binary-x64 "https://example.org/gone-1.0.tar.xz"> -->
+               <!ENTITY kept-download-binary-x64 "https://example.org/kept-1.0-x86_64.tar.xz">",
+        );
+        assert_eq!(commented.get("gone-download-binary-x64"), None);
+        let k: BTreeSet<String> = ["kept"].into_iter().map(String::from).collect();
+        assert_eq!(
+            commented.download_family("kept", &k).as_deref(),
+            Some("https://example.org/kept-1.0-x86_64.tar.xz")
+        );
     }
 
     #[test]
@@ -545,8 +618,8 @@ mod tests {
             r#"<!ENTITY foo-download-binary-x64 "https://example.org/foo-1.0-x86_64.tar.gz">
                <!ENTITY foo-download-binary-aarch64 "https://example.org/foo-1.0-aarch64.tar.gz">",
         );
-        let prefixes: BTreeSet<String> = ["foo"].into_iter().map(String::from).collect();
-        assert_eq!(e.download_family(&prefixes), None);
+        let p: BTreeSet<String> = ["foo"].into_iter().map(String::from).collect();
+        assert_eq!(e.download_family("foo", &p), None);
         // Identical values (e.g. a case-variant duplicate) are not ambiguous.
         let dup = Entities::from_text(
             r#"<!ENTITY bar-download-x64 "https://example.org/bar-1.0.tar.gz">
@@ -554,7 +627,7 @@ mod tests {
         );
         let p: BTreeSet<String> = ["bar"].into_iter().map(String::from).collect();
         assert_eq!(
-            dup.download_family(&p).as_deref(),
+            dup.download_family("bar", &p).as_deref(),
             Some("https://example.org/bar-1.0.tar.gz")
         );
     }
