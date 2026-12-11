@@ -451,14 +451,16 @@ impl Runner {
                             failed.iter().cloned().collect::<Vec<_>>().join(", ")
                         )
                     };
-                    return Err(format!(
+                    let mut msg = format!(
                         "cannot proceed — {cause}; blocked: {}",
                         if stuck.is_empty() {
                             "(none listed)".to_string()
                         } else {
                             stuck.join(", ")
                         }
-                    ));
+                    );
+                    msg.push_str(&self.where_to_look(&history_file));
+                    return Err(msg);
                 }
 
                 for launch in batch {
@@ -486,7 +488,7 @@ impl Runner {
 
         if !failed.is_empty() {
             let stuck = self.stuck_packages(&done, &failed);
-            return Err(format!(
+            let mut msg = format!(
                 "{} package(s) failed: {} — blocked dependents: {}",
                 failed.len(),
                 failed.iter().cloned().collect::<Vec<_>>().join(", "),
@@ -495,10 +497,25 @@ impl Runner {
                 } else {
                     stuck.join(", ")
                 }
-            ));
+            );
+            msg.push_str(&self.where_to_look(&history_file));
+            return Err(msg);
         }
         println!("all {total} package(s) built");
         Ok(())
+    }
+
+    /// The "where to look next" hint appended to failure errors: the per-package
+    /// log directory and the build-history file.
+    fn where_to_look(&self, history_file: &str) -> String {
+        let mut s = String::new();
+        if let Some(log_dir) = &self.config.log_dir {
+            s.push_str(&format!(
+                "\n  logs:   {log_dir}/<pkg>.log (test output: <pkg>-tests.log)"
+            ));
+        }
+        s.push_str(&format!("\n  history: {history_file}"));
+        s
     }
 
     /// Spawn one package script with the job count and plan config in its
