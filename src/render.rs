@@ -61,16 +61,35 @@ fn push_step(o: &mut String, step: &BuildStep) {
         // not terminate the whole script.
         o.push_str("(\n");
         for line in step.command.lines() {
-            o.push_str(line);
+            o.push_str(normalize_heredoc_chain(line));
             o.push('\n');
         }
         o.push_str(") >>\"$TESTS_LOG\" 2>&1 || echo \"!! tests failed (exit $?) — see $TESTS_LOG\" >&2\n\n");
     } else {
         for line in step.command.lines() {
-            o.push_str(line);
+            o.push_str(normalize_heredoc_chain(line));
             o.push('\n');
         }
         o.push('\n');
+    }
+}
+
+/// The book chains heredoc writes with a trailing `&&` on the heredoc start
+/// line (`cat > /etc/nsswitch.conf << "EOF" &&`, see elogind.xml). When such
+/// a block is the last command of a script the `&&` dangles and bash reports
+/// "syntax error: unexpected end of file". Under `set -euo pipefail` the
+/// chaining is redundant anyway — a failing command aborts the script either
+/// way — so drop a trailing `&&` from heredoc start lines. Other lines are
+/// untouched (a mid-step `./configure … &&` continuation must stay).
+fn normalize_heredoc_chain(line: &str) -> &str {
+    let trimmed = line.trim_end();
+    if trimmed.ends_with("&&") && trimmed.contains("<<") {
+        trimmed
+            .strip_suffix("&&")
+            .map(str::trim_end)
+            .unwrap_or(trimmed)
+    } else {
+        line
     }
 }
 
@@ -1343,6 +1362,56 @@ mod tests {
                 check_bash(&root, &format!("root {}", pkg.name));
             }
         }
+    }
+
+    #[test]
+    fn heredoc_start_line_trailing_and_is_stripped() {
+        // The book chains heredoc writes with a trailing `&&` on the heredoc
+        // start line (`cat > /etc/nsswitch.conf << "EOF" &&`, see
+        // elogind.xml). As the last command of a script that `&&` dangles —
+        // bash reports "syntax error: unexpected end of file". The renderer
+        // strips it; under `set -euo pipefail` the chaining is redundant.
+        let mut p = plan();
+        p.packages.push(PackageBuild {
+            name: "heredocpkg".into(),
+            version: Some("1.0".into()),
+            steps: vec![
+                // A mid-step `&&` continuation must stay untouched.
+                BuildStep {
+                    revision: None,
+                    role: Role::User,
+                    kind: StepKind::Build,
+                    command: "./configure --prefix=/usr &&\nmake".into(),
+                    manual: false,
+                },
+                // The book's elogind pattern: the heredoc start line ends
+                // with `&&` and the block is the script's last command.
+                BuildStep {
+                    revision: None,
+                    role: Role::Root,
+                    kind: StepKind::Build,
+                    command: "cat > /etc/nsswitch.conf << \"EOF\" &&\n# Begin /etc/nsswitch.conf\npasswd: files elogind\n# End /etc/nsswitch.conf\nEOF".into(),
+                    manual: false,
+                },
+            ],
+            manual: false,
+            download: None,
+            extra_downloads: Vec::new(),
+            deps: Vec::new(),
+        });
+        let idx = p.packages.len() - 1;
+        let sh = render_package_shell(&p, &p.packages[idx]);
+        // The dangling `&&` is gone …
+        assert!(!sh.contains("<< \"EOF\" &&"), "{sh}");
+        // … the mid-step continuation is kept …
+        assert!(sh.contains("./configure --prefix=/usr &&\nmake"), "{sh}");
+        // … and everything is valid bash.
+        check_bash(&sh, "heredoc main");
+        let roots = render_package_root_scripts(&p, &p.packages[idx]);
+        assert_eq!(roots.len(), 1);
+        let (_, root) = &roots[0];
+        assert!(!root.contains("<< \"EOF\" &&"), "{root}");
+        check_bash(root, "heredoc root");
     }
 
     fn check_bash(script: &str, what: &str) {
