@@ -39,6 +39,21 @@ becomes a dependency edge with
   placeholder dependencies (`BLFS_DEPENDENCY`, …) for contributors; like
   `archive/`, they are not part of the current book and are not parsed
   (the files themselves are left untouched).
+- **`archive/` is excluded from the graph**: the book's graveyard of
+  superseded packages carries stale entity chains (`../../general.ent` from
+  when the files were nested deeper) and retired versions; the book's own
+  build does not build it either, so `parse`/`gen` skip it. The `audit`
+  command still walks it — that is where its broken chains show up.
+- **Entity expansion uses libxml2**: every page is parsed by the real XML
+  parser (`XML_PARSE_NOENT`), so entity chains, parameter entities, DOCTYPE
+  internal subsets and external `SYSTEM` files resolve exactly as the book's
+  DocBook toolchain resolves them; the serialized, fully expanded document is
+  what the quick-xml pass then reads. Pages whose entity chain is incomplete
+  (the `archive/` graveyard, pages using HTML entities from the external DTD)
+  fall back to the regex resolver, whose table is global and therefore more
+  forgiving there. `parser::parse_book_with` exposes the choice
+  (`Expansion::Libxml2` | `Expansion::Regex`); a pedantic test asserts both
+  paths produce identical package data for the real book.
 - **Extraction directory**: the tarball root need not be `{name}-{version}`
   (icu4c extracts to `icu`, Perl modules to `Archive-Zip-1.68`, Python modules
   to a lower-cased `pyyaml-6.0.4`, upstream tarballs like `httpd-2.4.71` keep
@@ -48,6 +63,18 @@ becomes a dependency edge with
   derived from the download filename. Download filenames ending in `.zip` are
   extracted with `unzip` instead (the same runtime detection uses
   `unzip -Z1`).
+- **Front-matter filtering**: BLFS documents non-package sections (changelog,
+  acknowledgments, configuration guides, overviews such as `xorg-env` or
+  `tex-path`) as `<sect1>`/`<sect2>` too. A section that carries neither a
+  download nor the book's `role="package"` marker is not a buildable package
+  and is dropped from the graph (1182 → 1059 packages). Dependencies on such
+  sections become *assumed present*, so the build plan is unaffected.
+- **Extension-package inheritance**: a few packages are variants of another
+  package and document themselves with the parent's entities instead of their
+  own (`glycin-gtk4` is built from the glycin tarball with
+  `-D libglycin-gtk4=true`; `java-bin`/`java-profile` from `java`). A package
+  with no download of its own inherits the download and version of the closest
+  ancestor package in its `-`-separated name.
 - **Entity-prefix mismatch**: a few pages name their DOCTYPE entities with a
   different prefix than the section id (`libyaml` uses `yaml-*`, `Links` uses
   `links-*`, `java` uses `javabin-*`, `Mako` uses lower-case `mako-*`). The
@@ -138,14 +165,16 @@ src/
 ├── lib.rs      # library root: models, entities, parser, graph, viz
 ├── models.rs   # Level, Dependency, Package, DepNode (data model + serde)
 ├── entities.rs # .ent / DOCTYPE entity loading, nested version resolution
-├── parser.rs   # DocBook XML → packages + dependencies (quick-xml)
+├── parser.rs   # DocBook XML → packages + dependencies (libxml2 + quick-xml)
+├── audit.rs    # whole-book entity audit via libxml2 (mirror + diagnostics)
+├── validate.rs # package download-data validation rules + book-wide test
 ├── graph.rs    # DependencyGraph: lookups, trees, JSON output
 ├── viz.rs      # ASCII tree + Mermaid renderers
 ├── build.rs    # BuildPlan: dependency closure + installation steps
 ├── render.rs   # Shell + JSON build-script renderers
 ├── runner.rs   # parallel build orchestrator (reads plan.json, spawns scripts)
 └── main.rs     # blfs-dep CLI (clap)
-examples/peek.rs # dev helper: quickly dump one package's section
+examples/       # dev helpers: peek, dtd_probe, diag_dump
 ```
 
 ## Usage
@@ -166,7 +195,7 @@ runtime, revision, version) and the list of unresolved targets.
 
 ```sh
 blfs-dep parse
-# parsed 1182 packages → output/graph.json
+# parsed 1059 packages → output/graph.json
 ```
 
 ### `blfs-dep deps <package>`
@@ -333,6 +362,50 @@ blfs-dep gen xorg-server --no-checksums           # book without MD5s (e.g. GLaF
 #   blfs-dep run output/build-xorg-server-systemd
 ```
 
+### Debugging a failed build or a stalled runner
+
+The terminal stays readable on purpose: only `START` / `OK` / `FAIL` lines and
+a periodic heartbeat are printed. Everything verbose lands on disk. Where to look:
+
+| Symptom | Where to look |
+| --- | --- |
+| A package fails | `<log-dir>/<pkg>.log` (the script's full stdout+stderr). The `FAIL` line names the package, its exit code and the log path. |
+| Tests fail (with `gen --tests`) | `<log-dir>/<pkg>-tests.log` — a failing test never stops the build, so check this log separately. |
+| Which packages ran / are running / finished | The terminal: `START` (with the in-flight job count), `OK`, `FAIL`; while jobs are in flight a heartbeat every 60 s lists the running packages and how long each has been running. |
+| What already succeeded | The build-history file (`--history-file`, default `/var/lib/blfs-build-history`): one `NAME ok` line per success, `NAME failed (exit N)` per failure. A package already marked `ok` is skipped on re-runs. |
+| The run stops after a failure | That is **fail-fast**: no *new* jobs are started, but jobs already running are allowed to finish. The final error lists the failed package(s) and their blocked dependents. |
+| The runner appears to hang with nothing running | It is not hung — it is waiting. Either a dependency failed (see above) or a dependency is missing/unavailable; the final error says which packages are blocked. A *running* package that never finishes shows up in the heartbeat with a growing elapsed time — inspect its log, not the runner. |
+| Syntax-check scripts without running them | `bash -n output/build-<pkg>-<revision>/*.sh` |
+
+> **Never run `blfs-dep run` (or the generated scripts) on the host** — they
+> overwrite system packages. Run them only inside the target chroot/sandbox.
+
+### `blfs-dep audit`
+
+Whole-book entity audit: builds a **symlink-farm mirror** of the book (every
+file linked, never written) plus the generated `conditional.ent`/`version.ent`
+for the requested revision, parses every page with libxml2's entity
+substitution enabled, and reports:
+
+- pages whose entity references cannot be resolved,
+- entity names used by the book but missing from the regex resolver's table,
+- pages whose entity chain is broken (a DOCTYPE `SYSTEM` reference failed to
+  load — e.g. the `archive/` graveyard's stale references),
+- every captured libxml2 diagnostic.
+
+The summary goes to stdout and the full report to
+`<audit-dir>/audit-<revision>.txt` (default `target/audit/`). This is the
+tool that proved the book's live pages resolve 100% through libxml2 and
+classified every unresolved reference (archive graveyard, template
+placeholders, HTML entities from the external DocBook DTD).
+
+| Flag | Meaning | Default |
+| --- | --- | --- |
+| `--revision <sysv\|systemd>` | Revision variant whose conditionals the mirror supplies | `systemd` |
+| `--audit-dir <dir>` | Directory for the audit mirror and the report | `target/audit` |
+
+The audit never touches the book checkout or the network.
+
 ## Output files
 
 All generated files are written to the `-o/--out` directory (default `output/`,
@@ -398,18 +471,35 @@ let deps = graph.get_deps_by_package_name("xorg-server");
 let tree = graph.full_dep_tree("xorg-server");
 let dependents = graph.dependents_of("dbus");
 graph.write_json(std::path::Path::new("output"))?;
+
+// Entity expansion engine and download-data validation:
+let pkgs = parser::parse_book_with(
+    std::path::Path::new("blfs-git"),
+    parser::Expansion::Regex, // or Expansion::Libxml2 (default)
+)?;
+let issues = validate::validate_packages(&pkgs); // name -> issue tokens
 ```
 
 ## Development
 
 ```sh
-cargo test                 # 118 tests (models, entities, parser, graph, viz, build, render, runner, CLI)
+cargo test                 # 143 tests (models, entities, parser, audit, validate, graph, viz, build, render, runner, CLI)
 cargo clippy --all-targets # lint
 ```
 
 Tests are self-contained: parser/book tests write throwaway XML + `.ent` files
 into per-process temp directories, and graph/viz tests build small in-memory
-graphs (cycles, diamonds, 64-deep chains, case sensitivity, dedup, …).
+graphs (cycles, diamonds, 64-deep chains, case sensitivity, dedup, …). Two
+pedantic tests run against the **real book** (skipped when the submodule is
+not checked out): `real_book_expansion_paths_agree` (libxml2 and regex
+expansion must produce identical package data),
+`real_book_front_matter_is_filtered_and_extensions_resolve` (front-matter
+sections stay out of the graph; `glycin-gtk4`/`java-bin` inherit their
+parent's download; the package count is pinned) and
+`real_book_download_data_is_valid` (every package's URL/MD5/VERSION/basename
+must validate, except for the documented book conventions pinned in the
+test's exception registry — a book update that changes the data quality
+fails the test on purpose).
 
 `examples/peek.rs` is a small dev helper that dumps the raw XML events
 (`sect1`/`para`/`xref`/`title` + attributes) of one file, useful while working
