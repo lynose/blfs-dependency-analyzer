@@ -6,7 +6,7 @@ use clap::{Parser, Subcommand};
 use blfs_dependency_analyzer::build::{BuildPlan, GenOptions, load_blacklist};
 use blfs_dependency_analyzer::graph::DependencyGraph;
 use blfs_dependency_analyzer::models::{Level, StepKind};
-use blfs_dependency_analyzer::{parser, render, runner, viz};
+use blfs_dependency_analyzer::{audit, parser, render, runner, viz};
 
 #[derive(Parser)]
 #[command(
@@ -95,6 +95,18 @@ enum Cmd {
         #[arg(long)]
         blacklist: Option<PathBuf>,
     },
+    /// Audit entity resolution across the whole book with libxml2: builds a
+    /// symlink-farm mirror (supplying the generated conditional.ent /
+    /// version.ent), parses every page with entity substitution and reports
+    /// unresolvable references
+    Audit {
+        /// Revision variant: sysv or systemd
+        #[arg(long, default_value = "systemd")]
+        revision: String,
+        /// Directory for the audit mirror and the report
+        #[arg(long, default_value = "target/audit")]
+        audit_dir: PathBuf,
+    },
     /// Build a generated plan folder's packages in parallel (run inside the
     /// chroot/sandbox — this executes the package scripts)
     Run {
@@ -119,6 +131,13 @@ fn main() {
 }
 
 fn run(cli: &Cli) -> Result<(), String> {
+    if let Cmd::Audit {
+        revision,
+        audit_dir,
+    } = &cli.command
+    {
+        return run_audit(cli, revision, audit_dir);
+    }
     let levels = parse_levels(&cli.levels)?;
     let packages = parser::parse_book(&cli.book)?;
     let graph = DependencyGraph::new(packages, levels);
@@ -343,8 +362,92 @@ fn run(cli: &Cli) -> Result<(), String> {
             runner.set_log_dir(log_dir.clone());
             runner.run(folder)?;
         }
+        // Handled by the early return at the top of `run`.
+        Cmd::Audit { .. } => unreachable!("audit is handled before graph construction"),
     }
 
+    Ok(())
+}
+
+/// `blfs-dep audit`: entity-resolution audit of the whole book via libxml2.
+fn run_audit(cli: &Cli, revision: &str, audit_dir: &std::path::Path) -> Result<(), String> {
+    let report = audit::audit_book(&cli.book, revision, audit_dir)?;
+
+    std::fs::create_dir_all(audit_dir).map_err(|e| e.to_string())?;
+    let report_path = audit_dir.join(format!("audit-{revision}.txt"));
+    let mut lines = Vec::new();
+    lines.push(format!(
+        "blfs-dep entity audit — revision: {}",
+        report.revision
+    ));
+    lines.push(format!("book: {}", cli.book.display()));
+    lines.push(format!("pages audited: {}", report.pages.len()));
+    let parse_failures = report.pages.iter().filter(|p| !p.parse_ok).count();
+    let leftover_pages = report
+        .pages
+        .iter()
+        .filter(|p| !p.leftover_refs.is_empty())
+        .count();
+    let undefined_pages = report
+        .pages
+        .iter()
+        .filter(|p| !p.undefined.is_empty())
+        .count();
+    let broken_chain_pages = report.broken_chain_pages().count();
+    lines.push(format!("parse failures: {parse_failures}"));
+    lines.push(format!("pages with leftover entity refs: {leftover_pages}"));
+    lines.push(format!(
+        "pages with undefined entity refs: {undefined_pages}"
+    ));
+    lines.push(format!(
+        "pages with a broken entity chain (failed SYSTEM load): {broken_chain_pages}"
+    ));
+    lines.push(format!("entity names used: {}", report.used.len()));
+    lines.push(format!(
+        "entity names defined (resolver table): {}",
+        report.resolver_names.len()
+    ));
+    lines.push(format!(
+        "names used but missing from resolver: {}",
+        report.missing_from_resolver.len()
+    ));
+
+    lines.push(String::new());
+    lines.push("== problem pages ==".to_string());
+    let problems: Vec<&audit::PageAudit> = report.problem_pages().collect();
+    if problems.is_empty() {
+        lines.push("none".to_string());
+    }
+    for p in problems {
+        lines.push(format!(
+            "{}: parse_ok={} leftover={:?} undefined={:?}",
+            p.path, p.parse_ok, p.leftover_refs, p.undefined
+        ));
+        for d in &p.diags {
+            lines.push(format!(
+                "    diag domain={} code={} level={} msg={} str1={}",
+                d.domain, d.code, d.level, d.message, d.str1
+            ));
+        }
+    }
+
+    lines.push(String::new());
+    lines.push("== entity names used but missing from the resolver table ==".to_string());
+    if report.missing_from_resolver.is_empty() {
+        lines.push("none".to_string());
+    }
+    for (name, pages) in &report.missing_from_resolver {
+        lines.push(format!(
+            "{name}: {} page(s): {}",
+            pages.len(),
+            pages.join(", ")
+        ));
+    }
+
+    let text = lines.join("\n") + "\n";
+    std::fs::write(&report_path, &text).map_err(|e| e.to_string())?;
+    print!("{text}");
+    println!("report written to {}", report_path.display());
     Ok(())
 }
 

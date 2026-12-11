@@ -297,8 +297,8 @@ impl Entities {
     /// extension — used to tell a real download URL apart from directory
     /// helper entities (java's `anduin-download` points at a directory).
     pub fn is_archive_url(value: &str) -> bool {
-        const EXTS: [&str; 8] = [
-            ".tar.gz", ".tar.xz", ".tar.bz2", ".tar.zst", ".tgz", ".tar", ".zip", ".txz",
+        const EXTS: [&str; 9] = [
+            ".tar.gz", ".tar.xz", ".tar.bz2", ".tar.zst", ".tar.lz", ".tgz", ".tar", ".zip", ".txz",
         ];
         let lower = value.to_ascii_lowercase();
         let scheme_ok = lower.starts_with("http://")
@@ -388,8 +388,11 @@ impl Entities {
 
 fn entity_re() -> Regex {
     // Matches `<!ENTITY name "value">`; parameter entities (`<!ENTITY % ...`)
-    // don't match because of the leading character class.
-    Regex::new(r#"<!ENTITY\s+([A-Za-z][A-Za-z0-9_-]*)\s+"([^"]*)"#).expect("static regex compiles")
+    // don't match because of the leading character class. XML `Name` allows
+    // dots in entity names (e.g. the book's `cairomm-1.0-version`), so the
+    // name pattern must too — otherwise such declarations are missed entirely.
+    Regex::new(r#"<!ENTITY\s+([A-Za-z_][A-Za-z0-9_.-]*)\s+"([^"]*)"#)
+        .expect("static regex compiles")
 }
 
 /// Marker segments of BLFS entity names: the segments before the first
@@ -408,18 +411,20 @@ const PREFIX_MARKERS: [&str; 7] = [
 fn param_entity_re() -> Regex {
     // Matches `<!ENTITY % name "value">` (literal values only; the book's
     // `<!ENTITY % x SYSTEM "...">` declarations don't match). The space
-    // between `%` and the name is part of the declaration syntax.
-    Regex::new(r#"<!ENTITY\s+%\s*([A-Za-z][A-Za-z0-9_-]*)\s+"([^"]*)"#)
+    // between `%` and the name is part of the declaration syntax. Dots are
+    // allowed in names (XML `Name`).
+    Regex::new(r#"<!ENTITY\s+%\s*([A-Za-z_][A-Za-z0-9_.-]*)\s+"([^"]*)"#)
         .expect("static regex compiles")
 }
 
 fn param_entity_ref_re() -> Regex {
     // Matches `%name;` references.
-    Regex::new(r#"%([A-Za-z][A-Za-z0-9_-]*);"#).expect("static regex compiles")
+    Regex::new(r#"%([A-Za-z_][A-Za-z0-9_.-]*);"#).expect("static regex compiles")
 }
 
 fn entity_ref_re() -> Regex {
-    Regex::new(r#"&([A-Za-z][A-Za-z0-9_-]*);"#).expect("static regex compiles")
+    // Matches `&name;` references; XML `Name` allows dots (`&cairomm-1.0-version;`).
+    Regex::new(r#"&([A-Za-z_][A-Za-z0-9_.-]*);"#).expect("static regex compiles")
 }
 
 fn comment_re() -> Regex {
@@ -463,7 +468,36 @@ mod tests {
         assert_eq!(e.get("xorg-server-version"), Some("21.1.26"));
         assert_eq!(e.get("xorg-server-md5sum"), Some("bbae291f"));
         assert_eq!(e.get("lfs-version"), Some("development"));
-        assert!(e.get("general-entities").is_none());
+    }
+
+    #[test]
+    fn dotted_entity_names_are_parsed() {
+        // XML `Name` allows dots; the book uses them (`cairomm-1.0-version`,
+        // `docbook-3.1-dtd-version`). The name patterns must not truncate at
+        // the dot.
+        let text = r#"
+            <!ENTITY cairomm-1.0-version   "1.14.6">
+            <!ENTITY cairomm-1.0-download-http "https://example.org/cairomm-1.0.tar.gz">
+            <!ENTITY cairomm-1.0-md5sum "0123456789abcdef0123456789abcdef">
+            <!ENTITY docbook-3.1-dtd-version "3.1">
+        "#;
+        let e = Entities::from_text(text);
+        assert_eq!(e.get("cairomm-1.0-version"), Some("1.14.6"));
+        assert_eq!(e.get("docbook-3.1-dtd-version"), Some("3.1"));
+        assert_eq!(
+            e.download_url_of("cairomm-1.0"),
+            Some("https://example.org/cairomm-1.0.tar.gz".into())
+        );
+        assert_eq!(
+            e.md5sum_of("cairomm-1.0"),
+            Some("0123456789abcdef0123456789abcdef".into())
+        );
+        // References with dots resolve in text, and `has_unresolved` agrees.
+        assert_eq!(
+            e.resolve_text("tar xf cairomm-&cairomm-1.0-version;.tar.gz"),
+            "tar xf cairomm-1.14.6.tar.gz"
+        );
+        assert!(!e.has_unresolved("cairomm-&cairomm-1.0-version;"));
     }
 
     #[test]

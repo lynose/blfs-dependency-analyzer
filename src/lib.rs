@@ -7,6 +7,7 @@
 //! generate build scripts (shell + JSON plan) from the book's installation
 //! sections.
 
+pub mod audit;
 pub mod build;
 pub mod entities;
 pub mod graph;
@@ -14,4 +15,5 @@ pub mod models;
 pub mod parser;
 pub mod render;
 pub mod runner;
+pub mod validate;
 pub mod viz;
