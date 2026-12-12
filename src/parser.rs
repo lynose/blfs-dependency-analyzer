@@ -178,7 +178,17 @@ fn run_events(
                         state.revisions.push(rev);
                     }
                     "screen" => {
-                        if in_install_section(&state.in_installation) || state.in_config_section() {
+                        // `role="nodump"` is the BLFS convention for commands
+                        // that must not become part of a generated build
+                        // script: human-only, interactive, chroot-breaking,
+                        // conditional, or alternative-path steps. Skip such
+                        // screens entirely — leaving `state.screen` unset
+                        // drops the screen and its `<userinput>` with it.
+                        let nodump = attr(&e, "role").is_some_and(|r| r == "nodump");
+                        if !nodump
+                            && (in_install_section(&state.in_installation)
+                                || state.in_config_section())
+                        {
                             state.config_screen = state.in_config_section();
                             let role = if attr(&e, "role").is_some_and(|r| r == "root") {
                                 Role::Root
@@ -912,6 +922,41 @@ EOF</userinput></screen>
         assert_eq!(steps[4].command, "usermod -a -G group <username>");
         assert!(steps[4].manual);
         assert!(!steps[0].manual && !steps[3].manual);
+    }
+
+    #[test]
+    fn nodump_screens_are_excluded_from_steps() {
+        // `role="nodump"` is the BLFS convention for commands that must not
+        // become part of a generated build script (human-only, interactive,
+        // chroot-breaking, conditional, or alternative-path steps). Such
+        // screens must be dropped entirely — in installation sections and in
+        // "Configuration Information" sections alike — while their siblings
+        // stay.
+        let xml = r#"<sect1 id="alpha">
+  <title>alpha</title>
+  <sect2 role="installation">
+    <screen><userinput>make</userinput></screen>
+    <screen role="nodump"><userinput>rm -rf /usr/bin/gst-*</userinput></screen>
+    <screen role="root"><userinput>make install</userinput></screen>
+    <screen role="nodump"><userinput>groupadd -g 34 mail</userinput></screen>
+    <screen><userinput remap="pre">patch -Np1 -i ../alpha-1.0-p1</userinput></screen>
+  </sect2>
+  <sect2>
+    <title>Configuration Information</title>
+    <screen><userinput>configure-thing</userinput></screen>
+    <screen role="nodump"><userinput>service-thing start</userinput></screen>
+  </sect2>
+</sect1>"#;
+        let pkgs = parse_bytes(xml.as_bytes(), Path::new("t.xml")).unwrap().0;
+        let steps = &pkgs[0].installation;
+        assert_eq!(steps.len(), 4, "got: {steps:?}");
+
+        assert_eq!(steps[0].command, "make");
+        assert_eq!(steps[1].role, Role::Root);
+        assert_eq!(steps[2].kind, StepKind::Pre);
+        // The config-section nodump screen is dropped as well.
+        assert_eq!(steps[3].kind, StepKind::Config);
+        assert_eq!(steps[3].command, "configure-thing");
     }
 
     #[test]
@@ -1786,6 +1831,42 @@ wget &alpha-url;</userinput></screen>
         // The graph is pinned: 1059 packages (1182 before the front-matter
         // filter). A book update changes this — review the filter on purpose.
         assert_eq!(pkgs.len(), 1059);
+    }
+
+    #[test]
+    fn real_book_nodump_screens_are_excluded() {
+        // `role="nodump"` is the BLFS convention for commands that must not
+        // become part of a generated build script. gstreamer10 documents a
+        // conditional cleanup (`rm -rf /usr/bin/gst-* ...`) as a nodump screen
+        // inside a <caution>; it must not appear as a build step, while the
+        // real build steps stay.
+        let book = Path::new(env!("CARGO_MANIFEST_DIR")).join("blfs-git");
+        if !book.is_dir() {
+            return;
+        }
+        let pkgs = parse_book(&book).unwrap();
+        let gst = pkgs
+            .iter()
+            .find(|p| p.name == "gstreamer10")
+            .expect("gstreamer10 package");
+        for step in &gst.installation {
+            assert!(
+                !step.command.contains("rm -rf /usr/bin/gst-"),
+                "nodump command leaked into a step: {:?}",
+                step
+            );
+        }
+        // Sanity: the real steps of the package are still captured.
+        assert!(
+            gst.installation
+                .iter()
+                .any(|s| s.command.contains("meson setup")),
+            "gstreamer10 lost its build step"
+        );
+        assert!(
+            gst.installation.iter().any(|s| s.role == Role::Root),
+            "gstreamer10 lost its root steps"
+        );
     }
 
     #[test]

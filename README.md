@@ -131,6 +131,14 @@ becomes a dependency edge with
   and a failing test never stops the build. `<screen remap="doc">` marks
   documentation-only commands; `gen --no-doc` drops every `doc`-kind step from
   the generated scripts.
+- **`role="nodump"` screens are excluded**: BLFS marks commands that must
+  **not** become part of an automated build script with
+  `<screen role="nodump">` — human-only, interactive, chroot-breaking,
+  conditional ("if you are reinstalling …") or alternative-path steps (the
+  book's own comments explain each case, e.g. `dbus.xml`: "nodump because
+  maybe the user is building in chroot"). The parser drops such screens
+  entirely, in installation sections and configuration sections alike; the
+  ~180 of them across the book never reach a generated script.
 - **Idempotent account creation**: BLFS build steps call `useradd`/`groupadd`
   unconditionally, but a rebuild inside the same chroot finds the account or
   group already present — and `useradd` then fails with a non-zero status,
@@ -496,19 +504,21 @@ let issues = validate::validate_packages(&pkgs); // name -> issue tokens
 ## Development
 
 ```sh
-cargo test                 # 146 tests (models, entities, parser, audit, validate, graph, viz, build, render, runner, CLI)
+cargo test                 # 148 tests (models, entities, parser, audit, validate, graph, viz, build, render, runner, CLI)
 cargo clippy --all-targets # lint
 ```
 
 Tests are self-contained: parser/book tests write throwaway XML + `.ent` files
 into per-process temp directories, and graph/viz tests build small in-memory
-graphs (cycles, diamonds, 64-deep chains, case sensitivity, dedup, …). Two
+graphs (cycles, diamonds, 64-deep chains, case sensitivity, dedup, …). Four
 pedantic tests run against the **real book** (skipped when the submodule is
 not checked out): `real_book_expansion_paths_agree` (libxml2 and regex
 expansion must produce identical package data),
 `real_book_front_matter_is_filtered_and_extensions_resolve` (front-matter
 sections stay out of the graph; `glycin-gtk4`/`java-bin` inherit their
-parent's download; the package count is pinned) and
+parent's download; the package count is pinned),
+`real_book_nodump_screens_are_excluded` (a `role="nodump"` screen never
+becomes a build step) and
 `real_book_download_data_is_valid` (every package's URL/MD5/VERSION/basename
 must validate, except for the documented book conventions pinned in the
 test's exception registry — a book update that changes the data quality
