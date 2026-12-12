@@ -127,6 +127,15 @@ becomes a dependency edge with
   and a failing test never stops the build. `<screen remap="doc">` marks
   documentation-only commands; `gen --no-doc` drops every `doc`-kind step from
   the generated scripts.
+- **Idempotent account creation**: BLFS build steps call `useradd`/`groupadd`
+  unconditionally, but a rebuild inside the same chroot finds the account or
+  group already present — and `useradd` then fails with a non-zero status,
+  aborting the script under `set -euo pipefail`. Generated scripts therefore
+  define shell wrapper functions `useradd`/`groupadd` in their preamble: they
+  short-circuit successfully when `id`/`getent group` confirm the account or
+  group already exists, and otherwise delegate to the real command, so genuine
+  errors still abort the build. (`usermod -a -G` is already idempotent and
+  needs no wrapper.)
 
 ## Getting started
 
@@ -483,7 +492,7 @@ let issues = validate::validate_packages(&pkgs); // name -> issue tokens
 ## Development
 
 ```sh
-cargo test                 # 143 tests (models, entities, parser, audit, validate, graph, viz, build, render, runner, CLI)
+cargo test                 # 145 tests (models, entities, parser, audit, validate, graph, viz, build, render, runner, CLI)
 cargo clippy --all-targets # lint
 ```
 

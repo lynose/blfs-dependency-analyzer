@@ -228,6 +228,31 @@ fn push_sandbox_guard(o: &mut String) {
     o.push_str("fi\n");
 }
 
+/// User and group management is idempotent: the book's scripts create daemon
+/// users and groups that may already exist (a re-run, or the base system
+/// created them). `useradd`/`groupadd` exit non-zero when the account already
+/// exists — under `set -euo pipefail` that would abort the build — so the
+/// wrappers fall through with success when the account is there. The account
+/// name is the last argument (`useradd [options] login`,
+/// `groupadd [options] name`). Genuine errors still propagate: the wrapper
+/// only short-circuits when `id`/`getent` confirm the account exists.
+fn push_user_group_guard(o: &mut String) {
+    o.push_str("# User/group management is idempotent: fall through when the\n");
+    o.push_str("# account already exists (re-run, or the base system created it).\n");
+    o.push_str("useradd() {\n");
+    o.push_str("    if id \"${@: -1}\" >/dev/null 2>&1; then\n");
+    o.push_str("        return 0\n");
+    o.push_str("    fi\n");
+    o.push_str("    command useradd \"$@\"\n");
+    o.push_str("}\n");
+    o.push_str("groupadd() {\n");
+    o.push_str("    if getent group \"${@: -1}\" >/dev/null 2>&1; then\n");
+    o.push_str("        return 0\n");
+    o.push_str("    fi\n");
+    o.push_str("    command groupadd \"$@\"\n");
+    o.push_str("}\n");
+}
+
 /// Emit the extract block for the main archive: `.zip` files are extracted
 /// with `unzip`, everything else with `tar`. The top-level directory is
 /// detected from the archive listing itself (the archive root need not be
@@ -345,6 +370,7 @@ pub fn render_package_shell(plan: &BuildPlan, pkg: &PackageBuild) -> String {
     }
     o.push_str("HERE=\"$(cd \"$(dirname \"${BASH_SOURCE[0]}\")\" && pwd)\"\n");
     push_sandbox_guard(&mut o);
+    push_user_group_guard(&mut o);
     // Record failures in the build history too. The EXIT trap also fires on
     // success, so only non-zero exits are recorded (with their exit status).
     o.push_str("trap '{ st=$?; if [ \"$SKIP_HISTORY\" = \"0\" ] && [ \"$st\" -ne 0 ]; then echo \"$NAME failed (exit $st)\" >> \"$HISTORY_FILE\" 2>/dev/null || true; fi; }' EXIT\n");
@@ -498,6 +524,7 @@ pub fn render_package_root_scripts(plan: &BuildPlan, pkg: &PackageBuild) -> Vec<
             r.push_str("set -euo pipefail\n\n");
             // sudo strips the environment, so the root script carries its own guard.
             push_sandbox_guard(&mut r);
+            push_user_group_guard(&mut r);
             if steps.iter().any(|s| s.kind == StepKind::Test) {
                 push_tests_log_vars(&mut r, &format!("$TESTS_LOG_DIR/{name}-tests.log"));
             }
@@ -777,6 +804,130 @@ mod tests {
             assert!(root.contains("BLFS_SANDBOX"));
             assert!(root.contains("command systemctl enable"));
         }
+    }
+
+    #[test]
+    fn user_and_group_scripts_carry_the_idempotency_guard() {
+        // `useradd`/`groupadd` fail when the account already exists; the
+        // generated wrappers make that a successful fall-through. They must be
+        // in the main script AND the root scripts (sudo strips the env).
+        let sh = render_package_shell(&plan(), &plan().packages[0]);
+        assert!(sh.contains("useradd() {"));
+        assert!(sh.contains("command useradd"));
+        assert!(sh.contains("getent group"));
+        assert!(sh.contains("command groupadd"));
+        let scripts = render_package_root_scripts(&plan(), &plan().packages[0]);
+        assert!(!scripts.is_empty());
+        for (_, root) in scripts {
+            assert!(root.contains("useradd() {"));
+            assert!(root.contains("groupadd() {"));
+        }
+    }
+
+    #[test]
+    fn useradd_already_exists_falls_through_but_real_errors_abort() {
+        // E2E with stubbed `id`/`getent`/`useradd`/`groupadd` on PATH:
+        // * account exists -> the script succeeds, the real commands are never
+        //   invoked (the wrapper short-circuits);
+        // * account missing, creation succeeds -> they are invoked once;
+        // * genuine creation error -> the script aborts (set -e still bites).
+        let dir = std::env::temp_dir().join(format!("blfs-idem-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let bin = dir.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let log = dir.join("calls");
+        let log_s = log.to_string_lossy().into_owned();
+
+        // Each stub logs its invocation and exits with the code named by its
+        // env var (default: 1 for the existence checks, 0 for creation).
+        let write_stub = |name: &str, rc_var: &str, default_rc: &str| {
+            let content = format!(
+                "#!/bin/sh\necho \"{name} $*\" >> \"{log_s}\"\nexit \"${{{rc_var}:-{default_rc}}}\"\n"
+            );
+            let path = bin.join(name);
+            std::fs::write(&path, content).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+        };
+        write_stub("id", "STUB_ID_RC", "1");
+        write_stub("getent", "STUB_GETENT_RC", "1");
+        write_stub("useradd", "STUB_USERADD_RC", "0");
+        write_stub("groupadd", "STUB_GROUPADD_RC", "0");
+
+        let mut p = plan();
+        p.packages = vec![PackageBuild {
+            name: "daemon".into(),
+            version: Some("1.0".into()),
+            steps: vec![
+                BuildStep {
+                    revision: None,
+                    role: Role::Root,
+                    kind: StepKind::Build,
+                    command: "groupadd -fg 27 testgrp".into(),
+                    manual: false,
+                },
+                BuildStep {
+                    revision: None,
+                    role: Role::Root,
+                    kind: StepKind::Build,
+                    command: "useradd -c \"Test Daemon\" -u 27 -g testgrp -s /bin/false testusr"
+                        .into(),
+                    manual: false,
+                },
+            ],
+            manual: false,
+            download: None,
+            extra_downloads: Vec::new(),
+            deps: Vec::new(),
+        }];
+        let roots = render_package_root_scripts(&p, &p.packages[0]);
+        assert_eq!(roots.len(), 1, "both root steps go into one script");
+        let root_script = roots[0].1.clone();
+
+        let path_with_stubs = format!(
+            "{}:{}",
+            bin.to_string_lossy(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        let base_envs = [("PATH", path_with_stubs.as_str())];
+
+        // 1. The account already exists: success, creation commands never run.
+        let st = run_script(
+            &root_script,
+            &[base_envs, [("STUB_ID_RC", "0")], [("STUB_GETENT_RC", "0")]].concat(),
+        );
+        assert!(st.success(), "existing account must fall through: {st}");
+        let calls = std::fs::read_to_string(&log).unwrap_or_default();
+        assert!(!calls.contains("useradd"), "{calls}");
+        assert!(!calls.contains("groupadd"), "{calls}");
+
+        // 2. The account is missing and creation succeeds: they run once each.
+        let _ = std::fs::remove_file(&log);
+        let st = run_script(&root_script, &base_envs);
+        assert!(st.success(), "creation must succeed: {st}");
+        let calls = std::fs::read_to_string(&log).unwrap();
+        assert_eq!(
+            calls.matches("groupadd -fg 27 testgrp").count(),
+            1,
+            "{calls}"
+        );
+        assert_eq!(calls.matches("useradd -c").count(), 1, "{calls}");
+
+        // 3. A genuine error still aborts the script.
+        let _ = std::fs::remove_file(&log);
+        let st = run_script(
+            &root_script,
+            &base_envs
+                .into_iter()
+                .chain([("STUB_USERADD_RC", "1")])
+                .collect::<Vec<_>>(),
+        );
+        assert!(!st.success(), "a real useradd error must abort");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Run a rendered package script (written to a file, as the runner does)
