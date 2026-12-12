@@ -111,7 +111,11 @@ becomes a dependency edge with
   current user) when the location is not user-writable; if that fails, the
   runner stops before building anything. Successes are recorded as `NAME ok`;
   a failing script records `NAME failed (exit N)` (EXIT trap — only on a
-  non-zero exit status), so failures are visible in the history too. When a
+  non-zero exit status), so failures are visible in the history too. Every
+  generated script (main and root companions) also writes a marker naming
+  itself — `!! <script>: failed (exit N)` — to stderr on failure, so the
+  per-package log shows **which** script caused the failure even when a
+  package consists of several scripts. When a
   package fails, no new jobs are started; already-running jobs are allowed to
   finish, and the run then ends, reporting the failed package and its blocked
   dependents.
@@ -492,7 +496,7 @@ let issues = validate::validate_packages(&pkgs); // name -> issue tokens
 ## Development
 
 ```sh
-cargo test                 # 145 tests (models, entities, parser, audit, validate, graph, viz, build, render, runner, CLI)
+cargo test                 # 146 tests (models, entities, parser, audit, validate, graph, viz, build, render, runner, CLI)
 cargo clippy --all-targets # lint
 ```
 

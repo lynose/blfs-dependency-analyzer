@@ -253,6 +253,27 @@ fn push_user_group_guard(o: &mut String) {
     o.push_str("}\n");
 }
 
+/// On a non-zero exit the script identifies itself in the log: which script
+/// failed and with what exit status. Without this the per-package log just
+/// ends at the failing command — and a package consists of several scripts
+/// (the main script plus root companions), so it is not obvious which one
+/// caused the failure. The main script's trap additionally records the
+/// failure in the build history (when history is enabled); the root scripts
+/// only emit the marker (sudo strips the environment, and the main script's
+/// trap records the history line when a root script fails under `set -e`).
+fn push_failure_trap(o: &mut String, record_history: bool) {
+    let marker = "echo \"!! ${BASH_SOURCE[0]##*/}: failed (exit $st)\" >&2; ";
+    if record_history {
+        o.push_str(&format!(
+            "trap '{{ st=$?; if [ \"$st\" -ne 0 ]; then {marker}fi; if [ \"$SKIP_HISTORY\" = \"0\" ] && [ \"$st\" -ne 0 ]; then echo \"$NAME failed (exit $st)\" >> \"$HISTORY_FILE\" 2>/dev/null || true; fi; }}' EXIT\n"
+        ));
+    } else {
+        o.push_str(&format!(
+            "trap '{{ st=$?; if [ \"$st\" -ne 0 ]; then {marker}fi; }}' EXIT\n"
+        ));
+    }
+}
+
 /// Emit the extract block for the main archive: `.zip` files are extracted
 /// with `unzip`, everything else with `tar`. The top-level directory is
 /// detected from the archive listing itself (the archive root need not be
@@ -373,7 +394,7 @@ pub fn render_package_shell(plan: &BuildPlan, pkg: &PackageBuild) -> String {
     push_user_group_guard(&mut o);
     // Record failures in the build history too. The EXIT trap also fires on
     // success, so only non-zero exits are recorded (with their exit status).
-    o.push_str("trap '{ st=$?; if [ \"$SKIP_HISTORY\" = \"0\" ] && [ \"$st\" -ne 0 ]; then echo \"$NAME failed (exit $st)\" >> \"$HISTORY_FILE\" 2>/dev/null || true; fi; }' EXIT\n");
+    push_failure_trap(&mut o, true);
 
     if let Some(dl) = &pkg.download {
         o.push_str(&format!("URL=\"{}\"\n", dl.url.as_deref().unwrap_or("")));
@@ -525,6 +546,9 @@ pub fn render_package_root_scripts(plan: &BuildPlan, pkg: &PackageBuild) -> Vec<
             // sudo strips the environment, so the root script carries its own guard.
             push_sandbox_guard(&mut r);
             push_user_group_guard(&mut r);
+            // The root script identifies itself in the log when it fails; the
+            // main script's trap then records the history line (set -e).
+            push_failure_trap(&mut r, false);
             if steps.iter().any(|s| s.kind == StepKind::Test) {
                 push_tests_log_vars(&mut r, &format!("$TESTS_LOG_DIR/{name}-tests.log"));
             }
@@ -773,7 +797,7 @@ mod tests {
         // failures are recorded in the build history via an EXIT trap that
         // only fires on a non-zero exit status
         assert!(sh.contains(
-            "trap '{ st=$?; if [ \"$SKIP_HISTORY\" = \"0\" ] && [ \"$st\" -ne 0 ]; then echo \"$NAME failed (exit $st)\""
+            "trap '{ st=$?; if [ \"$st\" -ne 0 ]; then echo \"!! ${BASH_SOURCE[0]##*/}: failed (exit $st)\" >&2; fi; if [ \"$SKIP_HISTORY\" = \"0\" ] && [ \"$st\" -ne 0 ]; then echo \"$NAME failed (exit $st)\""
         ));
         // main script + every root script are valid bash
         let mut scripts = vec![sh];
@@ -895,19 +919,19 @@ mod tests {
         let base_envs = [("PATH", path_with_stubs.as_str())];
 
         // 1. The account already exists: success, creation commands never run.
-        let st = run_script(
+        let out = run_script(
             &root_script,
             &[base_envs, [("STUB_ID_RC", "0")], [("STUB_GETENT_RC", "0")]].concat(),
         );
-        assert!(st.success(), "existing account must fall through: {st}");
+        assert!(out.status.success(), "existing account must fall through");
         let calls = std::fs::read_to_string(&log).unwrap_or_default();
         assert!(!calls.contains("useradd"), "{calls}");
         assert!(!calls.contains("groupadd"), "{calls}");
 
         // 2. The account is missing and creation succeeds: they run once each.
         let _ = std::fs::remove_file(&log);
-        let st = run_script(&root_script, &base_envs);
-        assert!(st.success(), "creation must succeed: {st}");
+        let out = run_script(&root_script, &base_envs);
+        assert!(out.status.success(), "creation must succeed");
         let calls = std::fs::read_to_string(&log).unwrap();
         assert_eq!(
             calls.matches("groupadd -fg 27 testgrp").count(),
@@ -918,21 +942,22 @@ mod tests {
 
         // 3. A genuine error still aborts the script.
         let _ = std::fs::remove_file(&log);
-        let st = run_script(
+        let out = run_script(
             &root_script,
             &base_envs
                 .into_iter()
                 .chain([("STUB_USERADD_RC", "1")])
                 .collect::<Vec<_>>(),
         );
-        assert!(!st.success(), "a real useradd error must abort");
+        assert!(!out.status.success(), "a real useradd error must abort");
 
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Run a rendered package script (written to a file, as the runner does)
-    /// with the given env overrides and return its exit status.
-    fn run_script(script: &str, envs: &[(&str, &str)]) -> std::process::ExitStatus {
+    /// with the given env overrides and return its full output (stdout is
+    /// discarded, stderr is captured — the failure marker goes there).
+    fn run_script(script: &str, envs: &[(&str, &str)]) -> std::process::Output {
         // Unique per test thread: tests run concurrently in one process.
         let path = std::env::temp_dir().join(format!(
             "blfs-script-{}-{:?}.sh",
@@ -954,7 +979,7 @@ mod tests {
         if !out.status.success() {
             eprintln!("script stderr: {}", String::from_utf8_lossy(&out.stderr));
         }
-        out.status
+        out
     }
 
     #[test]
@@ -996,9 +1021,13 @@ mod tests {
             ("HISTORY_FILE", history_s.as_str()),
             ("SKIP_HISTORY", "0"),
         ];
-        let st = run_script(&render_package_shell(&p, &p.packages[0]), &envs);
-        assert!(st.success(), "goodpkg script failed: {st}");
-        assert!(!run_script(&render_package_shell(&p, &p.packages[1]), &envs).success());
+        let out = run_script(&render_package_shell(&p, &p.packages[0]), &envs);
+        assert!(out.status.success(), "goodpkg script failed");
+        assert!(
+            !run_script(&render_package_shell(&p, &p.packages[1]), &envs)
+                .status
+                .success()
+        );
 
         let hist = std::fs::read_to_string(&history).unwrap();
         assert!(hist.contains("goodpkg-1.0 ok"), "{hist}");
@@ -1006,6 +1035,82 @@ mod tests {
         assert!(!hist.contains("goodpkg-1.0 failed"), "{hist}");
         // ... while a failing one does, with its exit status.
         assert!(hist.contains("badpkg-1.0 failed"), "{hist}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn failed_script_names_itself_in_the_log() {
+        // Issue: when a script fails, the per-package log did not say WHICH
+        // script caused the failure (a package consists of a main script plus
+        // root companions, and the log just ended at the failing command).
+        // Every generated script now emits `!! <script>: failed (exit N)` on
+        // stderr via its EXIT trap — the runner appends stderr to the log.
+        let dir = std::env::temp_dir().join(format!("blfs-failmarker-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let sources = dir.join("sources");
+        std::fs::create_dir_all(sources.join("goodpkg-1.0")).unwrap();
+        std::fs::create_dir_all(sources.join("badpkg-1.0")).unwrap();
+
+        let probe = |name: &str, command: &str| PackageBuild {
+            name: name.into(),
+            version: Some("1.0".into()),
+            steps: vec![BuildStep {
+                revision: None,
+                role: Role::User,
+                kind: StepKind::Build,
+                command: command.into(),
+                manual: false,
+            }],
+            manual: false,
+            download: None,
+            extra_downloads: Vec::new(),
+            deps: Vec::new(),
+        };
+        let mut p = plan();
+        p.packages = vec![probe("goodpkg", "true"), probe("badpkg", "false")];
+
+        let sources_s = sources.to_string_lossy().into_owned();
+        let build_s = dir.join("build").to_string_lossy().into_owned();
+        let history_s = dir.join("history").to_string_lossy().into_owned();
+        let envs = [
+            ("SOURCES_DIR", sources_s.as_str()),
+            ("BUILD_DIR", build_s.as_str()),
+            ("HISTORY_FILE", history_s.as_str()),
+            ("SKIP_HISTORY", "1"),
+        ];
+
+        // Success: no failure marker anywhere.
+        let out = run_script(&render_package_shell(&p, &p.packages[0]), &envs);
+        assert!(out.status.success());
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(!stderr.contains("failed (exit"), "{stderr}");
+
+        // Failure: the marker names the script file and its exit status.
+        // (SKIP_HISTORY=1 must not suppress it — the marker is about the log.)
+        let out = run_script(&render_package_shell(&p, &p.packages[1]), &envs);
+        assert!(!out.status.success());
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains(": failed (exit ") && stderr.contains("blfs-script-"),
+            "failure marker missing: {stderr}"
+        );
+
+        // The root companion script carries the same marker trap (without the
+        // history write — sudo strips the environment, the main script records).
+        p.packages[0].steps.push(BuildStep {
+            revision: None,
+            role: Role::Root,
+            kind: StepKind::Build,
+            command: "false".into(),
+            manual: false,
+        });
+        let roots = render_package_root_scripts(&p, &p.packages[0]);
+        assert!(!roots.is_empty());
+        for (_, root) in roots {
+            assert!(root.contains("!! ${BASH_SOURCE[0]##*/}: failed (exit $st)"));
+            // ... and must NOT write to the history file.
+            assert!(!root.contains("HISTORY_FILE"));
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1104,9 +1209,9 @@ mod tests {
             ("SKIP_HISTORY", "0"),
             ("TESTS_LOG_DIR", logs_s.as_str()),
         ];
-        let st = run_script(&render_package_shell(&p, &p.packages[0]), &envs);
+        let out = run_script(&render_package_shell(&p, &p.packages[0]), &envs);
         assert!(
-            st.success(),
+            out.status.success(),
             "a failing test step must not fail the package"
         );
 
@@ -1259,8 +1364,8 @@ mod tests {
             ("HISTORY_FILE", history_s.as_str()),
             ("SKIP_HISTORY", "0"),
         ];
-        let st = run_script(&render_package_shell(&p, &p.packages[0]), &envs);
-        assert!(st.success(), "zip package script failed: {st}");
+        let out = run_script(&render_package_shell(&p, &p.packages[0]), &envs);
+        assert!(out.status.success(), "zip package script failed");
         // Extracted into the build dir, and the step ran inside the top dir.
         assert!(dir.join("build/docbook-xml-4.5/README").is_file());
         assert!(
