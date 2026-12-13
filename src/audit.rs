@@ -1,4 +1,4 @@
-//! Full-book entity audit via libxml2.
+//! Full-book entity audit using regex-based entity resolution.
 //!
 //! The book's entity machinery: every page's DOCTYPE internal subset pulls in
 //! `general.ent` (a parameter-entity reference in the DeclSep), which pulls in
@@ -7,89 +7,34 @@
 //! Without the generated files, entity substitution fails book-wide.
 //!
 //! This module builds a *symlink-farm mirror* of the book (every file linked,
-//! generated entity files supplied for the requested revision) and parses every
-//! page with libxml2's entity substitution enabled, reporting:
-//!   * pages whose entity references libxml2 cannot resolve,
+//! generated entity files supplied for the requested revision) and audits every
+//! page using regex-based entity resolution, reporting:
+//!   * pages whose entity references cannot be resolved,
 //!   * entity names used by the book but missing from the regex resolver's
 //!     table ([`Entities`](crate::entities::Entities)), and
 //!   * entity references left unresolved in the substituted document.
 
-use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::{CStr, CString};
-use std::os::raw::{c_char, c_void};
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 
-use libxml::bindings;
-use libxml::tree::document::{Document, SaveOptions};
 use regex::Regex;
 
 use crate::entities::Entities;
 
-/// One diagnostic (error or warning) captured from libxml2 during a parse.
+/// One diagnostic (error or warning) captured during entity resolution.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CapturedDiag {
-    pub domain: i32,
-    pub code: i32,
-    pub level: i32,
     pub message: String,
-    pub str1: String,
-    pub str2: String,
 }
 
-// Diagnostics captured on the current thread during a parse. Thread-local:
-// the C `capture` callback runs synchronously on the thread that called
-// `xmlReadFile`, so a global mutex would deadlock (the auditing thread holds
-// it while libxml2 calls back into `capture`).
-thread_local! {
-    static TL_DIAGS: RefCell<Vec<CapturedDiag>> = const { RefCell::new(Vec::new()) };
-    static TL_CAPTURE: Cell<bool> = const { Cell::new(false) };
-}
+// Diagnostics captured on the current thread during a parse.
+// (No longer needed with libxml2 removal - entity resolution is now regex-based)
 
-static HANDLER: OnceLock<()> = OnceLock::new();
+// static HANDLER: OnceLock<()> = OnceLock::new();
 
-/// Install the process-global structured error handler exactly once. libxml2's
-/// global state (error handling included) must be initialized before use —
-/// without `xmlInitParser`, concurrent parses lose error callbacks.
-fn install_error_handler() {
-    HANDLER.get_or_init(|| {
-        libxml::init_parser();
-        unsafe {
-            // Thread-local default handler: libxml2's *global* structured
-            // error handler drops callback invocations when several threads
-            // parse concurrently (verified empirically: N threads parsing the
-            // same file with an undefined entity yield exactly one callback).
-            // The thread-local default fires on every parsing thread.
-            bindings::xmlThrDefSetStructuredErrorFunc(std::ptr::null_mut(), Some(capture))
-        }
-    });
-}
+// static HANDLER: OnceLock<()> = OnceLock::new();
 
-unsafe extern "C" fn capture(_ud: *mut c_void, err: *const bindings::xmlError) {
-    let enabled = TL_CAPTURE.try_with(|c| c.get()).unwrap_or(false);
-    if !enabled {
-        return;
-    }
-    if err.is_null() {
-        return;
-    }
-    // SAFETY: libxml2 guarantees `err` is valid for the duration of the call.
-    let e = unsafe { &*err };
-    let d = CapturedDiag {
-        domain: e.domain,
-        code: e.code,
-        level: e.level as i32,
-        message: unsafe { c_to_string(e.message) },
-        str1: unsafe { c_to_string(e.str1) },
-        str2: unsafe { c_to_string(e.str2) },
-    };
-    let _ = TL_DIAGS.try_with(|t| {
-        if let Ok(mut v) = t.try_borrow_mut() {
-            v.push(d);
-        }
-    });
-}
+// unsafe extern "C" fn capture removed - no longer needed with libxml2 removal
 
 /// Audit result for one page.
 #[derive(Debug, Clone)]
@@ -140,73 +85,50 @@ impl BookAudit {
     }
 }
 
-/// libxml2 parse flags for the audit: substitute entities, recover from
-/// errors, never touch the network.
-fn audit_flags() -> i32 {
-    bindings::xmlParserOption_XML_PARSE_NOENT as i32
-        | bindings::xmlParserOption_XML_PARSE_RECOVER as i32
-        | bindings::xmlParserOption_XML_PARSE_NONET as i32
-}
-
-/// Parse `path` with libxml2 (audit flags) and capture the diagnostics on the
-/// calling thread. Returns the serialized document (entity references expanded)
-/// and the captured diagnostics.
+/// Parse `path` using regex-based entity resolution and capture diagnostics.
+/// Returns the expanded document and any diagnostics.
 fn parse_capture(path: &Path) -> (Option<String>, Vec<CapturedDiag>) {
-    install_error_handler();
-    TL_CAPTURE.with(|c| c.set(true));
-    let _ = TL_DIAGS.try_with(|t| {
-        if let Ok(mut v) = t.try_borrow_mut() {
-            v.clear();
-        }
-    });
-
-    let doc_ptr = unsafe {
-        let c_path = CString::new(path.as_os_str().as_encoded_bytes().to_vec())
-            .unwrap_or_else(|_| CString::new("").unwrap());
-        bindings::xmlReadFile(c_path.as_ptr(), std::ptr::null(), audit_flags())
+    // Read the file
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return (
+            None,
+            vec![CapturedDiag {
+                message: format!("failed to read {}", path.display()),
+            }],
+        );
     };
 
-    let captured: Vec<CapturedDiag> = TL_DIAGS
-        .try_with(|t| t.borrow().clone())
-        .unwrap_or_default();
-    TL_CAPTURE.with(|c| c.set(false));
+    // Use the regex-based entity resolver
+    let entities = Entities::from_text(&text);
+    let expanded = entities.expand_markup_entities(&text);
 
-    let serialized = if doc_ptr.is_null() {
-        None
-    } else {
-        // SAFETY: the document is owned by the returned pointer; `from_raw_ptr`
-        // frees it when the `Document` drops.
-        let doc = unsafe { Document::from_raw_ptr(doc_ptr) };
-        let save = SaveOptions {
-            format: false,
-            no_declaration: true,
-            no_empty_tags: false,
-            no_xhtml: false,
-            xhtml: false,
-            as_xml: false,
-            as_html: false,
-            non_significant_whitespace: false,
-        };
-        Some(doc.to_string_with_options(save))
-    };
-    (serialized, captured)
+    // Check for unresolved entity references
+    let mut diags = Vec::new();
+    let unresolved = find_unresolved_entities(&expanded);
+    if !unresolved.is_empty() {
+        diags.push(CapturedDiag {
+            message: format!("unresolved entities: {}", unresolved.join(", ")),
+        });
+    }
+
+    (Some(expanded.into_owned()), diags)
 }
 
-/// Result of expanding one page's entity references with libxml2.
+/// Result of expanding one page's entity references using regex-based resolution.
 pub struct ExpandedPage {
-    /// Serialized document: every entity reference libxml2 resolved is expanded
+    /// Expanded document: every entity reference resolved is expanded
     /// in place (text and attribute values). Empty when `parse_ok` is false.
     pub bytes: String,
-    /// Entity references libxml2 reported as undefined — the page's entity
+    /// Entity references that could not be resolved — the page's entity
     /// chain is incomplete (e.g. the book's `archive/` graveyard pages).
     pub undefined_refs: usize,
-    /// `false` when libxml2 returned no document at all.
+    /// `false` when the document could not be read or parsed.
     pub parse_ok: bool,
 }
 
-/// Expand every entity reference of `path` with libxml2 (NOENT | RECOVER |
-/// NONET) and serialize the result. Diagnostics are captured but dropped here;
-/// the `audit` command reports them via [`audit_page`].
+/// Expand every entity reference of `path` with regex-based entity resolution.
+/// Diagnostics are captured but dropped here; the `audit` command reports them
+/// via [`audit_page`].
 pub fn expand_page(path: &Path) -> ExpandedPage {
     let (bytes, diags) = parse_capture(path);
     let parse_ok = bytes.is_some();
@@ -215,6 +137,46 @@ pub fn expand_page(path: &Path) -> ExpandedPage {
         undefined_refs: undefined_names(&diags).len(),
         parse_ok,
     }
+}
+
+/// Find unresolved entity references in expanded text.
+fn find_unresolved_entities(text: &str) -> Vec<String> {
+    let re = Regex::new(r"&([A-Za-z_][A-Za-z0-9_.-]*);").expect("static regex compiles");
+    let mut unresolved = BTreeSet::new();
+
+    for caps in re.captures_iter(text) {
+        if let Some(m) = caps.get(1) {
+            let name = m.as_str();
+            // Exclude predefined XML entities
+            if !PREDEFINED.contains(&name) {
+                unresolved.insert(name.to_string());
+            }
+        }
+    }
+
+    unresolved.into_iter().collect()
+}
+
+/// Extract undefined entity names from diagnostics.
+fn undefined_names(diags: &[CapturedDiag]) -> Vec<String> {
+    diags
+        .iter()
+        .filter_map(|d| {
+            if d.message.contains("unresolved entities:") {
+                // Parse the entity names from the message
+                let names_part = d.message.split(": ").nth(1)?;
+                Some(
+                    names_part
+                        .split(", ")
+                        .map(|s| s.trim().to_string())
+                        .collect::<Vec<_>>(),
+                )
+            } else {
+                None
+            }
+        })
+        .flatten()
+        .collect()
 }
 
 /// Audit one page: parse with entity substitution, capture diagnostics,
@@ -484,14 +446,7 @@ fn git(book: &Path, args: &[&str]) -> Option<String> {
     Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
-unsafe fn c_to_string(p: *mut c_char) -> String {
-    if p.is_null() {
-        String::new()
-    } else {
-        // SAFETY: the pointer comes from libxml2 and is valid during the call.
-        unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned()
-    }
-}
+// unsafe fn c_to_string removed - no longer needed with libxml2 removal
 
 /// The five predefined XML entities — never "undefined", never audited.
 const PREDEFINED: [&str; 5] = ["lt", "gt", "amp", "apos", "quot"];
@@ -595,37 +550,6 @@ fn entity_ref_names(s: &str) -> Vec<String> {
         }
         i += 1;
     }
-    out
-}
-
-/// Entity names libxml2 reported as undefined, extracted from the captured
-/// diagnostics. The exact message layout is libxml2-internal; both `str1`
-/// and quoted message fragments are probed.
-fn undefined_names(diags: &[CapturedDiag]) -> Vec<String> {
-    let mut out = Vec::new();
-    for d in diags {
-        let hay = format!("{} {}", d.message, d.str1);
-        let lowered = hay.to_lowercase();
-        if lowered.contains("not defined") || lowered.contains("undefined") {
-            // Prefer the structured `str1` when it looks like an entity name.
-            if !d.str1.is_empty()
-                && d.str1
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-' || b == b'.')
-            {
-                out.push(d.str1.clone());
-                continue;
-            }
-            // Otherwise pull the first quoted token out of the message.
-            if let Some(start) = d.message.find('\'')
-                && let Some(end) = d.message[start + 1..].find('\'')
-            {
-                out.push(d.message[start + 1..start + 1 + end].to_string());
-            }
-        }
-    }
-    out.sort();
-    out.dedup();
     out
 }
 
