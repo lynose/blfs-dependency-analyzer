@@ -98,7 +98,10 @@ becomes a dependency edge with
   extra archives (optional documentation, patch files) with inconsistent
   entity naming; their `<ulink url>` values are captured as `extra_downloads`
   and downloaded alongside the main source archive (MD5-verified when the
-  book provides one).
+  book provides one). Every extra download file is copied into the build
+  directory before the steps run, so steps that reach for sibling archives
+  (speex extracts `speexdsp-*.tar.gz` after `cd ..`) find them regardless of
+  whether the step spells the path as a bare name or `../`-relative.
 - **Configuration Information**: `<sect3><title>Configuration Information</title>`
   sections hold real configuration commands in `<userinput>` screens; they are
   captured as `config`-kind steps (user steps inline, root steps in the root
@@ -504,13 +507,13 @@ let issues = validate::validate_packages(&pkgs); // name -> issue tokens
 ## Development
 
 ```sh
-cargo test                 # 148 tests (models, entities, parser, audit, validate, graph, viz, build, render, runner, CLI)
+cargo test                 # 150 tests (models, entities, parser, audit, validate, graph, viz, build, render, runner, CLI)
 cargo clippy --all-targets # lint
 ```
 
 Tests are self-contained: parser/book tests write throwaway XML + `.ent` files
 into per-process temp directories, and graph/viz tests build small in-memory
-graphs (cycles, diamonds, 64-deep chains, case sensitivity, dedup, …). Four
+graph (cycles, diamonds, 64-deep chains, case sensitivity, dedup, …). Five
 pedantic tests run against the **real book** (skipped when the submodule is
 not checked out): `real_book_expansion_paths_agree` (libxml2 and regex
 expansion must produce identical package data),
@@ -518,7 +521,9 @@ expansion must produce identical package data),
 sections stay out of the graph; `glycin-gtk4`/`java-bin` inherit their
 parent's download; the package count is pinned),
 `real_book_nodump_screens_are_excluded` (a `role="nodump"` screen never
-becomes a build step) and
+becomes a build step),
+`real_book_extra_downloads_are_copied_to_build_dir` (speex's extra
+download is captured with URL/MD5 and copied into the build dir) and
 `real_book_download_data_is_valid` (every package's URL/MD5/VERSION/basename
 must validate, except for the documented book conventions pinned in the
 test's exception registry — a book update that changes the data quality
