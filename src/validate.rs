@@ -433,7 +433,7 @@ mod tests {
         if !book.is_dir() {
             return; // submodule not checked out
         }
-        let pkgs = parse_book_with(&book, Expansion::Libxml2).unwrap();
+        let pkgs = parse_book_with(&book, Expansion::Regex).unwrap();
         let issues = validate_packages(&pkgs);
 
         let version_exempt: BTreeSet<&str> = VERSION_EXEMPT.iter().copied().collect();

@@ -424,10 +424,7 @@ fn run_audit(cli: &Cli, revision: &str, audit_dir: &std::path::Path) -> Result<(
             p.path, p.parse_ok, p.leftover_refs, p.undefined
         ));
         for d in &p.diags {
-            lines.push(format!(
-                "    diag domain={} code={} level={} msg={} str1={}",
-                d.domain, d.code, d.level, d.message, d.str1
-            ));
+            lines.push(format!("    diag msg={}", d.message));
         }
     }
 
