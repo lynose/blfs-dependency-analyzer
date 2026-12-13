@@ -5,5 +5,5 @@
 
 [submodule "glfs-git"]
 	path = glfs-git
-	url = Sehttps://github.com/glfs-book/glfs
+	url = https://github.com/glfs-book/glfs
 	branch = trunk
