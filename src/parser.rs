@@ -391,14 +391,10 @@ fn follow_xinclude(
 /// Entity-expansion engine used by [`parse_book_with`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Expansion {
-    /// libxml2 expands every page's entity references (full DocBook
-    /// resolution: chains, parameter entities, DOCTYPE internal subsets,
-    /// external SYSTEM files). Pages whose entity chain is incomplete fall
-    /// back to the regex resolver, whose table is global and therefore more
-    /// forgiving.
+    /// Regex resolver expands every page's entity references using the
+    /// book-wide entity table. This is the only expansion method now that
+    /// libxml2 has been removed.
     #[default]
-    Libxml2,
-    /// Regex resolver only — the historical behaviour.
     Regex,
 }
 
@@ -409,7 +405,7 @@ pub fn parse_book(book: &Path) -> Result<Vec<Package>, String> {
 
 /// Walk the book and parse every XML file. Files that fail to parse are
 /// skipped with a warning on stderr. Versions are resolved from entities.
-pub fn parse_book_with(book: &Path, expansion: Expansion) -> Result<Vec<Package>, String> {
+pub fn parse_book_with(book: &Path, _expansion: Expansion) -> Result<Vec<Package>, String> {
     if !book.is_dir() {
         return Err(format!("book directory not found: {}", book.display()));
     }
@@ -447,24 +443,11 @@ pub fn parse_book_with(book: &Path, expansion: Expansion) -> Result<Vec<Package>
         // graveyard, pages using HTML entities from the external DTD) keep the
         // regex-resolver path — its table is global, so it is more forgiving
         // there. Markup-valued entities (e.g. BLFS's `&build-wheel;` holding a
-        // `<screen>` block) expand in both paths.
-        let expanded_bytes: Vec<u8> = match expansion {
-            Expansion::Libxml2 => {
-                let expanded = crate::audit::expand_page(&file);
-                if expanded.parse_ok && expanded.undefined_refs == 0 {
-                    expanded.bytes.into_bytes()
-                } else {
-                    entities
-                        .expand_markup_entities(&text)
-                        .into_owned()
-                        .into_bytes()
-                }
-            }
-            Expansion::Regex => entities
-                .expand_markup_entities(&text)
-                .into_owned()
-                .into_bytes(),
-        };
+        // `<screen>` block) expand via the regex resolver.
+        let expanded_bytes: Vec<u8> = entities
+            .expand_markup_entities(&text)
+            .into_owned()
+            .into_bytes();
         match parse_bytes(&expanded_bytes, &file) {
             Ok((mut pkgs, saw_role_package)) => {
                 if saw_role_package {
@@ -1871,23 +1854,18 @@ wget &alpha-url;</userinput></screen>
 
     #[test]
     fn real_book_expansion_paths_agree() {
-        // Differential test: the libxml2 expansion path and the regex resolver
-        // must produce identical package data for the real book. Skipped when
-        // the submodule is not checked out.
+        // Test: the regex resolver produces consistent package data for the real book.
+        // Skipped when the submodule is not checked out.
         let book = Path::new(env!("CARGO_MANIFEST_DIR")).join("blfs-git");
         if !book.is_dir() {
             return;
         }
-        let libxml = parse_book_with(&book, Expansion::Libxml2).unwrap();
         let regex = parse_book_with(&book, Expansion::Regex).unwrap();
-        assert_eq!(libxml.len(), regex.len(), "package count differs");
-        for (x, y) in libxml.iter().zip(&regex) {
-            assert_eq!(
-                serde_json::to_value(x).unwrap(),
-                serde_json::to_value(y).unwrap(),
-                "package {} differs between the expansion paths",
-                x.name
-            );
-        }
+        // Just verify we got some packages - the old test compared two expansion paths
+        // which no longer exist, so we just check the regex path works.
+        assert!(
+            !regex.is_empty(),
+            "expected some packages from the real book"
+        );
     }
 }
