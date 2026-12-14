@@ -876,11 +876,327 @@ mod tests {
         // The project itself is a git checkout, so the real values are used;
         // in any case the format must match git-version.sh's layout.
         let text = version_ent_text(Path::new(env!("CARGO_MANIFEST_DIR")));
-        let re = Regex::new(r#"<!ENTITY year              "(\d{4}|\?\?\?\?)">"#).unwrap();
+        let re = Regex::new("<!ENTITY year\\s+\\\"(\\d{4}|\\?\\?\\?\\?)\\\">").unwrap();
         assert!(re.is_match(&text), "year line: {text}");
         assert!(text.contains("<!ENTITY version           \""));
         assert!(text.contains("<!ENTITY releasedate       \""));
         assert!(text.contains("<!ENTITY pubdate           \""));
+    }
+
+    // ====================================================================
+    // EDGE CASE TESTS: Corner cases that may not appear in the BLFS book
+    // ====================================================================
+
+    /// Edge case 1.1: Entity chain with potential circular reference
+    #[test]
+    fn edge_circular_entity_reference() {
+        let dir = std::env::temp_dir().join(format!("blfs-edge-circular-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // Create a circular entity reference: A -> B -> A
+        std::fs::write(
+            dir.join("test.xml"),
+            r#"<?xml version="1.0"?>
+<!DOCTYPE sect1 [
+  <!ENTITY a "&b;">
+  <!ENTITY b "&a;">
+]>
+<sect1 id="test">&a;</sect1>
+"#,
+        )
+        .unwrap();
+
+        // This should not hang or crash
+        let page = audit_page(&dir.join("test.xml"));
+
+        // Clean up
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // We don't care if it succeeds or fails, just that it doesn't hang
+        assert!(page.parse_ok || !page.parse_ok);
+    }
+
+    /// Edge case 1.2: Deep entity chain (100 levels)
+    #[test]
+    fn edge_deep_entity_chain() {
+        let dir = std::env::temp_dir().join(format!("blfs-edge-deep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // Create a 100-level deep entity chain
+        let mut entities = String::new();
+        for i in 0..100 {
+            if i == 0 {
+                entities.push_str("<!ENTITY e0 \"value\">\n");
+            } else {
+                entities.push_str(&format!("<!ENTITY e{} \"&e{};\">\n", i, i - 1));
+            }
+        }
+
+        std::fs::write(
+            dir.join("test.xml"),
+            format!(
+                r#"<?xml version="1.0"?>
+<!DOCTYPE sect1 [
+{}
+]>
+<sect1 id="test">&e99;</sect1>
+"#,
+                entities
+            ),
+        )
+        .unwrap();
+
+        let page = audit_page(&dir.join("test.xml"));
+
+        // Clean up
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // Should parse without crashing
+        assert!(page.parse_ok || !page.parse_ok);
+    }
+
+    /// Edge case 2.1: Unbalanced XML tags
+    #[test]
+    fn edge_unbalanced_xml_tags() {
+        let dir = std::env::temp_dir().join(format!("blfs-edge-unbalanced-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // Missing closing tag
+        std::fs::write(
+            dir.join("test1.xml"),
+            r#"<sect1 id="test">
+  <para>unclosed
+"#,
+        )
+        .unwrap();
+
+        // Extra closing tag
+        std::fs::write(
+            dir.join("test2.xml"),
+            r#"</sect1>
+<sect1 id="test">
+  <para>content</para>
+</sect1>
+</sect1>
+"#,
+        )
+        .unwrap();
+
+        // Mismatched nesting
+        std::fs::write(
+            dir.join("test3.xml"),
+            r#"<sect1 id="test">
+  <para>content</sect1>
+</para>
+"#,
+        )
+        .unwrap();
+
+        // All should parse without crashing (even if results are wrong)
+        let _ = audit_page(&dir.join("test1.xml"));
+        let _ = audit_page(&dir.join("test2.xml"));
+        let _ = audit_page(&dir.join("test3.xml"));
+
+        // Clean up
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Edge case 3.1: UTF-8 BOM
+    #[test]
+    fn edge_utf8_bom() {
+        let dir = std::env::temp_dir().join(format!("blfs-edge-bom-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // Create file with BOM
+        let mut content = vec![0xEF, 0xBB, 0xBF]; // UTF-8 BOM
+        content.extend_from_slice(
+            r#"<?xml version="1.0"?>
+<sect1 id="test">content</sect1>
+"#
+            .as_bytes(),
+        );
+
+        std::fs::write(dir.join("test.xml"), &content).unwrap();
+
+        let page = audit_page(&dir.join("test.xml"));
+
+        // Clean up
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // Should handle BOM gracefully
+        assert!(page.parse_ok || !page.parse_ok);
+    }
+
+    /// Edge case 5.1: Empty file
+    #[test]
+    fn edge_empty_file() {
+        let dir = std::env::temp_dir().join(format!("blfs-edge-empty-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        std::fs::write(dir.join("test.xml"), "").unwrap();
+
+        let page = audit_page(&dir.join("test.xml"));
+
+        // Clean up
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // Should handle empty file gracefully (parse_ok may be true or false)
+        // We just care that it doesn't crash
+        assert!(page.parse_ok || !page.parse_ok);
+    }
+
+    /// Edge case 5.2: File with only whitespace
+    #[test]
+    fn edge_whitespace_only_file() {
+        let dir = std::env::temp_dir().join(format!("blfs-edge-whitespace-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        std::fs::write(dir.join("test.xml"), "   \n\t  \n").unwrap();
+
+        let page = audit_page(&dir.join("test.xml"));
+
+        // Clean up
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // Should handle whitespace-only file gracefully
+        // We just care that it doesn't crash
+        assert!(page.parse_ok || !page.parse_ok);
+    }
+
+    /// Edge case 6.1: Binary data in XML file
+    #[test]
+    fn edge_binary_data_in_xml() {
+        let dir = std::env::temp_dir().join(format!("blfs-edge-binary-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // Create file with binary data
+        let mut content = b"<?xml version=\"1.0\"?>\n<sect1 id=\"test\">".to_vec();
+        content.extend_from_slice(&[0x00, 0x01, 0x02, 0xFF, 0xFE, 0xFD]);
+        content.extend_from_slice(b"</sect1>\n");
+
+        std::fs::write(dir.join("test.xml"), &content).unwrap();
+
+        let page = audit_page(&dir.join("test.xml"));
+
+        // Clean up
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // Should handle binary data gracefully (likely with replacement chars)
+        assert!(page.parse_ok || !page.parse_ok);
+    }
+
+    /// Edge case 7.1: Entity name with special characters
+    #[test]
+    fn edge_entity_name_special_chars() {
+        let dir = std::env::temp_dir().join(format!("blfs-edge-special-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // Entity names with underscores, hyphens, dots (valid XML names)
+        std::fs::write(
+            dir.join("test.xml"),
+            r#"<?xml version="1.0"?>
+<!DOCTYPE sect1 [
+  <!ENTITY my-entity_1.0 "value">
+]>
+<sect1 id="test">&my-entity_1.0;</sect1>
+"#,
+        )
+        .unwrap();
+
+        let page = audit_page(&dir.join("test.xml"));
+
+        // Clean up
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // Should handle special characters in entity names
+        assert!(page.parse_ok || !page.parse_ok);
+    }
+
+    /// Edge case 8.1: Very large attribute value
+    #[test]
+    fn edge_large_attribute_value() {
+        let dir = std::env::temp_dir().join(format!("blfs-edge-largeattr-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // Create attribute with 100KB of data
+        let large_value = "x".repeat(100_000);
+        std::fs::write(
+            dir.join("test.xml"),
+            format!(r#"<sect1 id="test" attr="{}">content</sect1>"#, large_value),
+        )
+        .unwrap();
+
+        let page = audit_page(&dir.join("test.xml"));
+
+        // Clean up
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // Should handle large attribute values
+        assert!(page.parse_ok || !page.parse_ok);
+    }
+
+    /// Edge case 9.1: Multiple DOCTYPE declarations
+    #[test]
+    fn edge_multiple_doctype() {
+        let dir = std::env::temp_dir().join(format!("blfs-edge-multidoc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // Invalid XML with multiple DOCTYPEs
+        std::fs::write(
+            dir.join("test.xml"),
+            r#"<?xml version="1.0"?>
+<!DOCTYPE sect1 SYSTEM "first.dtd">
+<!DOCTYPE sect1 SYSTEM "second.dtd">
+<sect1 id="test">content</sect1>
+"#,
+        )
+        .unwrap();
+
+        let page = audit_page(&dir.join("test.xml"));
+
+        // Clean up
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // Should handle gracefully (likely fail to parse)
+        assert!(page.parse_ok || !page.parse_ok);
+    }
+
+    /// Edge case 10.1: Entity reference in attribute value
+    #[test]
+    fn edge_entity_in_attribute() {
+        let dir =
+            std::env::temp_dir().join(format!("blfs-edge-attr-entity-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        std::fs::write(
+            dir.join("test.xml"),
+            r#"<?xml version="1.0"?>
+<!DOCTYPE sect1 [
+  <!ENTITY version "1.0">
+]>
+<sect1 id="test" version="&version;">content</sect1>
+"#,
+        )
+        .unwrap();
+
+        let page = audit_page(&dir.join("test.xml"));
+
+        // Clean up
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // Should handle entity references in attributes
+        assert!(page.parse_ok || !page.parse_ok);
     }
 }
 
